@@ -39,7 +39,6 @@ const CONFIG_DIR = join(SANDBOX, "config")
 const PROJECT_DIR = join(SANDBOX, "project")
 const PORT = 30000 + Math.floor(Math.random() * 30000)
 const SERVER_URL = `http://127.0.0.1:${PORT}`
-const OPENCODE_SRC = join(process.env.HOME ?? "", "opencode")
 
 const GIT_ENV = {
   ...process.env,
@@ -308,11 +307,6 @@ beforeAll(async () => {
   process.env.OPENCODE_DIR_TEST = "1"
   // Ensure port is free before starting (prevents collisions from zombie servers)
   await assertPortFree(PORT)
-
-  // Check opencode source exists
-  if (!existsSync(join(OPENCODE_SRC, "packages/opencode"))) {
-    throw new Error(`opencode source not found at ${OPENCODE_SRC}. Clone it to ~/opencode to run e2e tests.`)
-  }
 
   // Create sandbox dirs
   mkdirSync(DATA_DIR, { recursive: true })
