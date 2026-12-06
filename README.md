@@ -48,6 +48,8 @@ Encrypt a directory using a passphrase or env `OPENCODE_DIR_VAULT_PASS`. `init` 
 /vault close ~/secrets
 ```
 
+> In OpenCode V2, the v1-like behavior where command feedback becomes a prompt to the agent, can be turned on with `OPENCODE_DIR_COMMAND_AS_TURN=1`. The same cannot be turned off in v1 due to OpenCode V1 limitations
+
 ## License
 
 MIT

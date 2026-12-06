@@ -44,7 +44,7 @@ export interface V2Context {
     get(input: { sessionID: string }): Promise<V2SessionInfo>
     move(input: { sessionID: string; directory: string; delivery?: V2Delivery }): Promise<void>
     update(input: { sessionID: string; permissions?: V2Rule[] }): Promise<void>
-    synthetic(input: { sessionID: string; text: string; description?: string }): Promise<void>
+    synthetic(input: { sessionID: string; text: string; description?: string; resume?: boolean }): Promise<void>
   }
   tool: {
     hook(name: "execute.before", cb: (input: { tool: string; sessionID: string; input: unknown }) => void | Promise<void>): Promise<{ dispose(): Promise<void> }>
@@ -530,6 +530,7 @@ export function buildV2Commands(deps: V2Deps, ctx: V2Context): V2CommandDefiniti
           sessionID: invocation.sessionID,
           text: `opencode-dir: ${outcome.result}`,
           description: outcome.status,
+          resume: process.env.OPENCODE_DIR_COMMAND_AS_TURN === "1",
         })
         .catch((e) => {
           v2Report("synthetic.failed", e, { command: name, sessionID: invocation.sessionID })
