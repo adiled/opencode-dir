@@ -6,7 +6,7 @@ import type {
   TuiPluginApi,
   TuiPluginModule,
 } from "@opencode-ai/plugin/tui";
-import { createMemo, Show } from "solid-js";
+import { createMemo } from "solid-js";
 import * as path from "node:path";
 import * as fs from "node:fs";
 import { pickerView } from "./tui.picker.js";
@@ -85,14 +85,12 @@ export function View(props: { api: TuiPluginApi; sessionID: string }) {
   });
   return (
     <box gap={1}>
-      <Show when={vaults().length > 0}>
-        <text fg={theme().textMuted}>🔓 {vaults().join(", ")}</text>
-      </Show>
-      <Show when={extras().length > 0}>
-        <text fg={theme().textMuted}>
-          +{String(extras().length)} add-dir: {extras().join(", ")}
-        </text>
-      </Show>
+      <text fg={theme().textMuted} visible={vaults().length > 0}>
+        🔓 {vaults().join(", ")}
+      </text>
+      <text fg={theme().textMuted} visible={extras().length > 0}>
+        +{String(extras().length)} add-dir: {extras().join(", ")}
+      </text>
       <text>
         <span style={{ fg: theme().textMuted }}>{pathInfo().parent}/</span>
         <span style={{ fg: theme().text }}>{pathInfo().name}</span>
@@ -311,14 +309,12 @@ export function DirectoryView(props: { context: Record<string, never>; sessionID
   const base = () => context.theme.text.base;
   return (
     <box gap={1}>
-      <Show when={vaults().length > 0}>
-        <text fg={muted()}>🔓 {vaults().join(", ")}</text>
-      </Show>
-      <Show when={extras().length > 0}>
-        <text fg={muted()}>
-          +{String(extras().length)} add-dir: {extras().join(", ")}
-        </text>
-      </Show>
+      <text fg={muted()} visible={vaults().length > 0}>
+        🔓 {vaults().join(", ")}
+      </text>
+      <text fg={muted()} visible={extras().length > 0}>
+        +{String(extras().length)} add-dir: {extras().join(", ")}
+      </text>
       <text>
         <span style={{ fg: muted() }}>{pathInfo().parent}/</span>
         <span style={{ fg: base() }}>{pathInfo().name}</span>
