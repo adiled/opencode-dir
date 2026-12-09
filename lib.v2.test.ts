@@ -443,6 +443,28 @@ describe("v2 setup", () => {
     expect(msg.description).toBe("ok")
   })
 
+  it("does not resume the agent by default", async () => {
+    delete process.env.OPENCODE_DIR_COMMAND_AS_TURN
+    const ctx = mockCtx()
+    const d = deps({}, { ses_1: { id: "ses_1", directory: "/from", project_id: "prj_a", path: null, permission: null } })
+    const commands = buildV2Commands(d, ctx)
+    await commands[0]!.execute({ sessionID: "ses_1", prompt: { text: "/target" }, delivery: "steer" })
+    expect((ctx.calls.synthetic[0] as { resume?: boolean }).resume).toBe(false)
+  })
+
+  it("resumes the agent when OPENCODE_DIR_COMMAND_AS_TURN=1", async () => {
+    process.env.OPENCODE_DIR_COMMAND_AS_TURN = "1"
+    try {
+      const ctx = mockCtx()
+      const d = deps({}, { ses_1: { id: "ses_1", directory: "/from", project_id: "prj_a", path: null, permission: null } })
+      const commands = buildV2Commands(d, ctx)
+      await commands[0]!.execute({ sessionID: "ses_1", prompt: { text: "/target" }, delivery: "steer" })
+      expect((ctx.calls.synthetic[0] as { resume?: boolean }).resume).toBe(true)
+    } finally {
+      delete process.env.OPENCODE_DIR_COMMAND_AS_TURN
+    }
+  })
+
   it("surfaces errors as synthetic messages rather than throwing", async () => {
     const ctx = mockCtx()
     const commands = buildV2Commands(deps(), ctx)
