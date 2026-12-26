@@ -391,14 +391,6 @@ export async function runV2Command(
       return { status: "error", result: msg }
     }
 
-    // Notify the host through the official session API before touching the
-    // database. A raw DB update emits no session-changed event, so connected
-    // UIs (e.g. desktop plugins that render the session directory) keep
-    // showing the stale path after /cd or /mv. Calling session.move while the
-    // session still points at `current` makes the host perform a real move
-    // and broadcast it to every client. The DB write below is kept unchanged
-    // for permission/project/path handling and as a fallback when the API is
-    // unavailable or fails.
     try {
       if (typeof ctx.session?.move === "function") {
         await ctx.session.move({ sessionID, directory: dir })
