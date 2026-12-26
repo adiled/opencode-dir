@@ -34,10 +34,20 @@ export function v2DirectoryProjectId(dir: string): string {
   return sha1(`directory:${canonical(dir)}`)
 }
 
+/** Hosts for which opencode treats repository paths as case-insensitive. */
+const CASE_INSENSITIVE_HOSTS = new Set([
+  "github.com",
+  "gitlab.com",
+  "bitbucket.org",
+  "dev.azure.com",
+  "ssh.dev.azure.com",
+  "vs-ssh.visualstudio.com",
+])
+
 /**
  * Mirrors opencode's Project remote normalization:
  * `https://github.com/a/b.git` and `git@github.com:a/b.git` both become
- * `github.com/a/b`.
+ * `github.com/a/b`. Paths are lowercased for case-insensitive hosts.
  */
 export function v2NormalizeGitRemote(remote: string): string | undefined {
   const value = remote.trim()
@@ -61,9 +71,12 @@ export function v2NormalizeGitRemote(remote: string): string | undefined {
     path = match[3]!
   }
 
-  const normalizedPath = path.replace(/^\/+/, "").replace(/\.git\/?$/, "").replace(/\/+$/, "")
-  if (!host || !normalizedPath) return undefined
-  return `${host.toLowerCase()}/${normalizedPath}`
+  const lowerHost = host.toLowerCase()
+  const caseInsensitive = CASE_INSENSITIVE_HOSTS.has(lowerHost)
+  const stripGit = caseInsensitive ? /\.git\/?$/i : /\.git\/?$/
+  const normalizedPath = path.replace(/^\/+/, "").replace(stripGit, "").replace(/\/+$/, "")
+  if (!lowerHost || !normalizedPath) return undefined
+  return `${lowerHost}/${caseInsensitive ? normalizedPath.toLowerCase() : normalizedPath}`
 }
 
 function readCache(directory: string): string | undefined {

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
 import { createHash } from "crypto"
 import { execFileSync } from "child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs"
 import { tmpdir } from "os"
 import { join } from "path"
 import {
@@ -538,7 +538,7 @@ describe("v2 project resolution", () => {
   const tempDirs: string[] = []
 
   function tempDir(): string {
-    const dir = mkdtempSync(join(tmpdir(), "ocd-v2-project-"))
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "ocd-v2-project-")))
     tempDirs.push(dir)
     return dir
   }
@@ -565,8 +565,22 @@ describe("v2 project resolution", () => {
     expect(v2NormalizeGitRemote("https://github.com/acme/repo/")).toBe("github.com/acme/repo")
     expect(v2NormalizeGitRemote("git@github.com:acme/repo.git")).toBe("github.com/acme/repo")
     expect(v2NormalizeGitRemote("ssh://git@github.com/acme/repo")).toBe("github.com/acme/repo")
+    expect(v2NormalizeGitRemote("https://GitHub.com/Acme/Repo.git")).toBe("github.com/acme/repo")
+    expect(v2NormalizeGitRemote("git@GitHub.com:Acme/Repo.GIT")).toBe("github.com/acme/repo")
+    expect(v2NormalizeGitRemote("https://example.com/Acme/Repo.git")).toBe("example.com/Acme/Repo")
+    for (const host of ["gitlab.com", "bitbucket.org", "dev.azure.com", "ssh.dev.azure.com", "vs-ssh.visualstudio.com"]) {
+      expect(v2NormalizeGitRemote(`https://${host}/Acme/Repo.git`)).toBe(`${host}/acme/repo`)
+    }
     expect(v2NormalizeGitRemote("file:///tmp/repo")).toBeUndefined()
     expect(v2NormalizeGitRemote("")).toBeUndefined()
+  })
+
+  it("resolves mixed-case origins using opencode's case-insensitive host rules", () => {
+    const insensitive = makeGitRepo("https://GitHub.com/Acme/Repo.git")
+    expect(resolveV2Project(insensitive).id).toBe(sha1("git-remote:github.com/acme/repo"))
+
+    const sensitive = makeGitRepo("https://example.com/Acme/Repo.git")
+    expect(resolveV2Project(sensitive).id).toBe(sha1("git-remote:example.com/Acme/Repo"))
   })
 
   it("hashes non-git directories the way opencode does", () => {
