@@ -391,6 +391,17 @@ export async function runV2Command(
       return { status: "error", result: msg }
     }
 
+    try {
+      if (typeof ctx.session?.move === "function") {
+        await ctx.session.move({ sessionID, directory: dir })
+        v2Log({ event: "session.move.api.ok", command, sessionID, from: current, to: dir })
+      } else {
+        v2Log({ event: "session.move.api.unavailable", command, sessionID, dir })
+      }
+    } catch (e) {
+      v2Report("session.move.api.failed", e, { command, sessionID, from: current, to: dir })
+    }
+
     let changes = 0
     let rewriteStats = { total: 0, rewritten: 0, skipped: 0 }
     try {

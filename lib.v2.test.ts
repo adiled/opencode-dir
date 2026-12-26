@@ -262,7 +262,6 @@ describe("v2 command execution", () => {
     const out = await runV2Command(d, ctx, "cd", invoke("cd", "/target"))
     expect(out.status).toBe("ok")
     expect(d.sessions.get("ses_1").directory).toBe("/target")
-    expect(ctx.calls.move).toHaveLength(0)
     expect(ctx.calls.update).toHaveLength(0)
   })
 
@@ -276,6 +275,63 @@ describe("v2 command execution", () => {
     await runV2Command(d, ctx, "cd", invoke("cd", "/target"))
     expect(d.overrides.get("ses_1")).toBe("/target")
     expect(d.persisted()).toBe(1)
+  })
+
+  it("cd notifies the host via session.move so UIs refresh", async () => {
+    const out = await runV2Command(d, ctx, "cd", invoke("cd", "/target"))
+    expect(out.status).toBe("ok")
+    expect(ctx.calls.move).toEqual([{ sessionID: "ses_1", directory: "/target" }])
+  })
+
+  it("mv notifies the host via session.move", async () => {
+    const out = await runV2Command(d, ctx, "mv", invoke("mv", "/target"))
+    expect(out.status).toBe("ok")
+    expect(ctx.calls.move).toEqual([{ sessionID: "ses_1", directory: "/target" }])
+  })
+
+  it("calls session.move before the database write", async () => {
+    const order: string[] = []
+    const notifyCtx = mockCtx()
+    const hostMove = notifyCtx.session.move.bind(notifyCtx.session)
+    notifyCtx.session.move = async (input) => {
+      order.push("api")
+      await hostMove(input)
+    }
+    const notifyDeps = deps(
+      {},
+      { ses_1: { id: "ses_1", directory: "/from", project_id: "prj_a", path: null, permission: null } },
+    )
+    const dbRun = notifyDeps.db.run.bind(notifyDeps.db)
+    notifyDeps.db.run = (sql: string, args?: unknown[]) => {
+      if (sql.startsWith("UPDATE session_v2")) order.push("db")
+      return dbRun(sql, args)
+    }
+    await runV2Command(notifyDeps, notifyCtx, "cd", invoke("cd", "/target"))
+    expect(order).toEqual(["api", "db"])
+  })
+
+  it("still moves the session when session.move throws", async () => {
+    const failingCtx = mockCtx()
+    failingCtx.session.move = async () => {
+      throw new Error("host refused")
+    }
+    const out = await runV2Command(d, failingCtx, "cd", invoke("cd", "/target"))
+    expect(out.status).toBe("ok")
+    expect(d.sessions.get("ses_1").directory).toBe("/target")
+  })
+
+  it("still moves the session when the host lacks session.move", async () => {
+    const bareCtx = mockCtx()
+    ;(bareCtx.session as Partial<V2Context["session"]>).move = undefined
+    const out = await runV2Command(d, bareCtx, "cd", invoke("cd", "/target"))
+    expect(out.status).toBe("ok")
+    expect(d.sessions.get("ses_1").directory).toBe("/target")
+  })
+
+  it("does not notify the host when the directory is unchanged", async () => {
+    const out = await runV2Command(d, ctx, "cd", invoke("cd", "/from"))
+    expect(out.status).toBe("info")
+    expect(ctx.calls.move).toHaveLength(0)
   })
 
   it("mv moves the directory like cd", async () => {
