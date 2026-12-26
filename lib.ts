@@ -471,11 +471,9 @@ export function rewriteMessages(
 }
 
 /**
- * Resolves a user-provided path to an absolute directory and its
- * project ID. Uses the git initial commit hash when available,
- * falls back to "global" for non-git directories.
+ * Resolves a user-provided path to an absolute directory.
  */
-export function resolveTarget(targetPath: string): { dir: string; projectId: string } {
+export function resolveTargetDir(targetPath: string): string {
   const home = process.env.HOME || process.env.USERPROFILE || homedir()
   let cleaned = targetPath.trim().replace(/^["']|["']$/g, "").replace(/["']/g, "")
   cleaned = cleaned.replace(/^~/, home)
@@ -498,7 +496,16 @@ export function resolveTarget(targetPath: string): { dir: string; projectId: str
   if (!st.isDirectory()) {
     throw new UserError(`Not a directory: ${dir}`)
   }
+  return dir
+}
 
+/**
+ * Resolves a user-provided path to an absolute directory and its
+ * project ID. Uses the git initial commit hash when available,
+ * falls back to "global" for non-git directories.
+ */
+export function resolveTarget(targetPath: string): { dir: string; projectId: string } {
+  const dir = resolveTargetDir(targetPath)
   const projectId = getInitialCommit(dir) ?? "global"
   return { dir, projectId }
 }

@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "path"
 import { randomUUID } from "crypto"
 import { createRequire } from "module"
 import { toError, reportUnexpected, variantFor, durationFor } from "./lib.common.js"
+import { ensureV2Project, type V2ProjectResolution } from "./lib.v2.project.js"
 
 export type V2Effect = "allow" | "deny" | "ask"
 export type V2Rule = { action: string; resource: string; effect: V2Effect }
@@ -260,20 +261,6 @@ export function v2UpdateSession(
   return changes
 }
 
-export function ensureV2Project(db: V2DbLike, worktree: string): string {
-  const found = db.query("SELECT id, worktree FROM project WHERE worktree = ?").get(worktree) as
-    | V2ProjectRow
-    | undefined
-  if (found) return found.id
-  const id = `prj_${randomUUID().replace(/-/g, "").slice(0, 16)}`
-  const now = Date.now()
-  db.run(
-    "INSERT INTO project (id, worktree, vcs, time_created, time_updated, time_active, sandboxes) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    [id, worktree, "git", now, now, 0, "[]"],
-  )
-  return id
-}
-
 export function readV2SessionRow(db: V2DbLike, sessionId: string): V2SessionRow | undefined {
   return db
     .query("SELECT directory, project_id, path, permission FROM session_v2 WHERE id = ?")
@@ -404,11 +391,12 @@ export async function runV2Command(
 
     let changes = 0
     let rewriteStats = { total: 0, rewritten: 0, skipped: 0 }
+    let resolvedProject: V2ProjectResolution | null = null
     try {
       const db = deps.openDb() as V2DbLike
       try {
-        const projectId = ensureV2Project(db, dir)
-        changes = v2UpdateSession(db, sessionID, dir, projectId)
+        resolvedProject = ensureV2Project(db, dir)
+        changes = v2UpdateSession(db, sessionID, dir, resolvedProject.id)
         if (changes === 0) {
           const msg = `session ${sessionID} not found in database.`
           v2Log({ event: "session.move.failed", command, sessionID, from: current, to: dir, result: msg })
@@ -418,9 +406,11 @@ export async function runV2Command(
           rewriteStats = v2RewriteMessages(db, sessionID, current, dir)
           v2Log({ event: "messages.rewritten", command, sessionID, ...rewriteStats })
         }
-        try {
-          writeFileSync(join(dir, ".git", "opencode"), projectId)
-        } catch {}
+        if (resolvedProject.cacheDir) {
+          try {
+            writeFileSync(join(resolvedProject.cacheDir, "opencode"), resolvedProject.id)
+          } catch {}
+        }
       } finally {
         db.close()
       }
@@ -432,7 +422,17 @@ export async function runV2Command(
       }
     }
 
-    v2Log({ event: "session.move.ok", command, sessionID, from: current, to: dir, changes })
+    v2Log({
+      event: "session.move.ok",
+      command,
+      sessionID,
+      from: current,
+      to: dir,
+      changes,
+      projectID: resolvedProject?.id,
+      projectWorktree: resolvedProject?.worktree,
+      vcs: resolvedProject?.vcs,
+    })
 
     if (current && current !== dir) {
       deps.overrides.set(sessionID, dir)

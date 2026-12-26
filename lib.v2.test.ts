@@ -1,4 +1,9 @@
-import { describe, it, expect, beforeEach } from "vitest"
+import { describe, it, expect, beforeEach, afterEach } from "vitest"
+import { createHash } from "crypto"
+import { execFileSync } from "child_process"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs"
+import { tmpdir } from "os"
+import { join } from "path"
 import {
   appendExternalDirectory,
   removeExternalDirectory,
@@ -13,6 +18,7 @@ import {
   type V2Rule,
   type V2Deps,
 } from "./lib.v2"
+import { resolveV2Project, v2DirectoryProjectId, v2NormalizeGitRemote } from "./lib.v2.project"
 
 function mockCtx(overrides: Partial<Record<string, unknown>> = {}) {
   const calls: Record<string, unknown[]> = { move: [], update: [], synthetic: [], dispose: [] }
@@ -76,7 +82,7 @@ type FakeRow = {
 function fakeDb(rows: Record<string, FakeRow> = {}) {
   const sessions = new Map<string, FakeRow>(Object.entries(rows))
   const messages: { id: string; session_id: string; data: string }[] = []
-  const projects = new Map<string, { id: string; worktree: string }>()
+  const projects = new Map<string, { id: string; worktree: string; vcs?: string | null }>()
   const permissions: string[] = []
   const db = {
     sessions,
@@ -84,13 +90,8 @@ function fakeDb(rows: Record<string, FakeRow> = {}) {
     projects,
     permissions,
     query(sql: string) {
-      if (sql.includes("FROM project WHERE worktree")) {
-        return {
-          get: (...args: unknown[]) => {
-            for (const p of projects.values()) if (p.worktree === args[0]) return p
-            return undefined
-          },
-        }
+      if (sql.includes("FROM project WHERE id = ?")) {
+        return { get: (...args: unknown[]) => projects.get(args[0] as string) }
       }
       if (sql.includes("FROM session_v2 WHERE id")) {
         return { get: (id: unknown) => sessions.get(id as string) }
@@ -116,9 +117,9 @@ function fakeDb(rows: Record<string, FakeRow> = {}) {
         })
         return { changes: 1 }
       }
-      if (sql.startsWith("INSERT INTO project")) {
+      if (sql.includes("INTO project")) {
         const id = args[0] as string
-        projects.set(id, { id, worktree: args[1] })
+        if (!projects.has(id)) projects.set(id, { id, worktree: args[1] as string, vcs: args[2] as string | null })
         return { changes: 1 }
       }
       if (sql.startsWith("UPDATE session_message")) {
@@ -574,5 +575,182 @@ describe("v2 setup", () => {
     expect(Object.keys(TOAST_RPC.events)).toEqual(["toast"])
     const schema = (TOAST_RPC.events as { toast: { schema: { required: string[] } } }).toast.schema
     expect(schema.required).toEqual(["message"])
+  })
+})
+
+const GIT_ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "test",
+  GIT_AUTHOR_EMAIL: "test@test",
+  GIT_COMMITTER_NAME: "test",
+  GIT_COMMITTER_EMAIL: "test@test",
+}
+
+function sha1(value: string): string {
+  return createHash("sha1").update(value).digest("hex")
+}
+
+describe("v2 project resolution", () => {
+  const tempDirs: string[] = []
+
+  function tempDir(): string {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "ocd-v2-project-")))
+    tempDirs.push(dir)
+    return dir
+  }
+
+  function git(cwd: string, ...args: string[]): string {
+    return execFileSync("git", args, { cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"], env: GIT_ENV })
+  }
+
+  function makeGitRepo(remote?: string): string {
+    const dir = tempDir()
+    git(dir, "init", "-q")
+    git(dir, "config", "commit.gpgsign", "false")
+    git(dir, "commit", "-q", "--allow-empty", "-m", "init")
+    if (remote) git(dir, "remote", "add", "origin", remote)
+    return dir
+  }
+
+  afterEach(() => {
+    while (tempDirs.length > 0) rmSync(tempDirs.pop()!, { recursive: true, force: true })
+  })
+
+  it("normalizes git remotes like opencode", () => {
+    expect(v2NormalizeGitRemote("https://github.com/acme/repo.git")).toBe("github.com/acme/repo")
+    expect(v2NormalizeGitRemote("https://github.com/acme/repo/")).toBe("github.com/acme/repo")
+    expect(v2NormalizeGitRemote("git@github.com:acme/repo.git")).toBe("github.com/acme/repo")
+    expect(v2NormalizeGitRemote("ssh://git@github.com/acme/repo")).toBe("github.com/acme/repo")
+    expect(v2NormalizeGitRemote("https://GitHub.com/Acme/Repo.git")).toBe("github.com/acme/repo")
+    expect(v2NormalizeGitRemote("git@GitHub.com:Acme/Repo.GIT")).toBe("github.com/acme/repo")
+    expect(v2NormalizeGitRemote("https://example.com/Acme/Repo.git")).toBe("example.com/Acme/Repo")
+    for (const host of ["gitlab.com", "bitbucket.org", "dev.azure.com", "ssh.dev.azure.com", "vs-ssh.visualstudio.com"]) {
+      expect(v2NormalizeGitRemote(`https://${host}/Acme/Repo.git`)).toBe(`${host}/acme/repo`)
+    }
+    expect(v2NormalizeGitRemote("file:///tmp/repo")).toBeUndefined()
+    expect(v2NormalizeGitRemote("")).toBeUndefined()
+  })
+
+  it("resolves mixed-case origins using opencode's case-insensitive host rules", () => {
+    const insensitive = makeGitRepo("https://GitHub.com/Acme/Repo.git")
+    expect(resolveV2Project(insensitive).id).toBe(sha1("git-remote:github.com/acme/repo"))
+
+    const sensitive = makeGitRepo("https://example.com/Acme/Repo.git")
+    expect(resolveV2Project(sensitive).id).toBe(sha1("git-remote:example.com/Acme/Repo"))
+  })
+
+  it("hashes non-git directories the way opencode does", () => {
+    const dir = tempDir()
+    const resolved = resolveV2Project(dir)
+    expect(v2DirectoryProjectId(dir)).toBe(sha1(`directory:${dir}`))
+    expect(resolved).toEqual({
+      id: sha1(`directory:${dir}`),
+      worktree: dir,
+      vcs: null,
+      cacheDir: null,
+    })
+  })
+
+  it("resolves a git repository from its origin remote", () => {
+    const repo = makeGitRepo("https://github.com/acme/repo.git")
+    const resolved = resolveV2Project(repo)
+    expect(resolved.id).toBe(sha1("git-remote:github.com/acme/repo"))
+    expect(resolved.worktree).toBe(repo)
+    expect(resolved.vcs).toBe("git")
+    expect(resolved.cacheDir).toBe(join(repo, ".git"))
+  })
+
+  it("falls back to the first root commit when there is no remote and no cache", () => {
+    const repo = makeGitRepo()
+    const root = git(repo, "rev-list", "--max-parents=0", "HEAD").trim()
+    expect(resolveV2Project(repo).id).toBe(root)
+  })
+
+  it("prefers the origin remote over the opencode cache file", () => {
+    const repo = makeGitRepo("https://github.com/acme/repo.git")
+    writeFileSync(join(repo, ".git", "opencode"), "cached-project\n")
+    expect(resolveV2Project(repo).id).toBe(sha1("git-remote:github.com/acme/repo"))
+  })
+
+  it("prefers the opencode cache file over the root commit", () => {
+    const repo = makeGitRepo()
+    writeFileSync(join(repo, ".git", "opencode"), "cached-project\n")
+    expect(resolveV2Project(repo).id).toBe("cached-project")
+  })
+
+  it("resolves a subdirectory inside a git repo to the repo project", () => {
+    const repo = makeGitRepo("https://github.com/acme/repo.git")
+    const sub = join(repo, "packages", "app")
+    mkdirSync(sub, { recursive: true })
+    const resolved = resolveV2Project(sub)
+    expect(resolved.id).toBe(sha1("git-remote:github.com/acme/repo"))
+    expect(resolved.worktree).toBe(repo)
+  })
+
+  it("moves a session to a never-opened non-git directory with the matching project id", async () => {
+    const target = tempDir()
+    const d = deps({}, { ses_1: { id: "ses_1", directory: "/from", project_id: "prj_a", path: null, permission: null } })
+    d.resolveDir = () => ({ dir: target })
+    const out = await runV2Command(d, mockCtx(), "mv", {
+      sessionID: "ses_1",
+      prompt: { text: target },
+      delivery: "steer",
+    })
+    expect(out.status).toBe("ok")
+    const row = d.sessions.get("ses_1")!
+    const expected = sha1(`directory:${target}`)
+    expect(row.project_id).toBe(expected)
+    expect(row.project_id).not.toMatch(/^prj_/)
+    expect(row.path).toBe("")
+    expect(d.db.projects.get(expected)).toEqual({ id: expected, worktree: target, vcs: null })
+    expect(existsSync(join(target, ".git"))).toBe(false)
+  })
+
+  it("does not reuse a stale plugin-generated project row", async () => {
+    const target = tempDir()
+    const d = deps({}, { ses_1: { id: "ses_1", directory: "/from", project_id: "prj_a", path: null, permission: null } })
+    d.db.projects.set("prj_stale", { id: "prj_stale", worktree: target, vcs: "git" })
+    d.resolveDir = () => ({ dir: target })
+    await runV2Command(d, mockCtx(), "mv", { sessionID: "ses_1", prompt: { text: target }, delivery: "steer" })
+    const row = d.sessions.get("ses_1")!
+    expect(row.project_id).toBe(sha1(`directory:${target}`))
+    expect(d.db.projects.has("prj_stale")).toBe(true)
+    expect(d.db.projects.size).toBe(2)
+  })
+
+  it("reuses an existing project row with the matching opencode id", async () => {
+    const target = tempDir()
+    const expected = sha1(`directory:${target}`)
+    const d = deps({}, { ses_1: { id: "ses_1", directory: "/from", project_id: "prj_a", path: null, permission: null } })
+    d.db.projects.set(expected, { id: expected, worktree: target, vcs: null })
+    d.resolveDir = () => ({ dir: target })
+    await runV2Command(d, mockCtx(), "mv", { sessionID: "ses_1", prompt: { text: target }, delivery: "steer" })
+    expect(d.sessions.get("ses_1")!.project_id).toBe(expected)
+    expect(d.db.projects.size).toBe(1)
+  })
+
+  it("uses the git project id and writes its common-dir cache on move", async () => {
+    const repo = makeGitRepo("https://github.com/acme/repo.git")
+    const expected = sha1("git-remote:github.com/acme/repo")
+    const d = deps({}, { ses_1: { id: "ses_1", directory: "/from", project_id: "prj_a", path: null, permission: null } })
+    d.resolveDir = () => ({ dir: repo })
+    await runV2Command(d, mockCtx(), "mv", { sessionID: "ses_1", prompt: { text: repo }, delivery: "steer" })
+    const row = d.sessions.get("ses_1")!
+    expect(row.project_id).toBe(expected)
+    expect(row.path).toBe("")
+    expect(d.db.projects.get(expected)).toEqual({ id: expected, worktree: repo, vcs: "git" })
+    expect(readFileSync(join(repo, ".git", "opencode"), "utf-8")).toBe(expected)
+  })
+
+  it("records the relative path when moving into a git subdirectory", async () => {
+    const repo = makeGitRepo("https://github.com/acme/repo.git")
+    const sub = join(repo, "packages", "app")
+    mkdirSync(sub, { recursive: true })
+    const d = deps({}, { ses_1: { id: "ses_1", directory: "/from", project_id: "prj_a", path: null, permission: null } })
+    d.resolveDir = () => ({ dir: sub })
+    await runV2Command(d, mockCtx(), "mv", { sessionID: "ses_1", prompt: { text: sub }, delivery: "steer" })
+    const row = d.sessions.get("ses_1")!
+    expect(row.project_id).toBe(sha1("git-remote:github.com/acme/repo"))
+    expect(row.path).toBe("packages/app")
   })
 })
