@@ -356,10 +356,6 @@ export async function runV2Command(
     return { status: "error", result: toError(e).message }
   }
 
-  // Canonicalize once, right after resolution: opencode lists and matches
-  // sessions against the canonical cwd (process.cwd resolves symlinks), so
-  // storing raw paths (e.g. /tmp -> /private/tmp on macOS) makes moved
-  // sessions disappear from /resume. See issue #54.
   dir = canonical(dir)
   v2Log({ event: "command.resolved", command, sessionID, target, dir, raw: target !== dir })
 

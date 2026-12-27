@@ -3,10 +3,6 @@ import { Database } from "./db"
 import { createSchema } from "./lib"
 import * as fs from "fs"
 
-// The drift check compares our schema against the opencode core checkout.
-// The checkout lives on a developer machine, so the path comes from
-// OPENCODE_CORE_REPO; when it is missing the test skips instead of failing
-// (a hardcoded absolute path made this suite un-runnable anywhere else).
 const CORE_REPO = process.env.OPENCODE_CORE_REPO
 const coreSchemaPath = CORE_REPO
   ? `${CORE_REPO}/packages/core/src/database/schema.gen.ts`
