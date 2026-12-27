@@ -22,7 +22,7 @@ import {
   getSessionInfo,
   getDbPath,
   waitForSettled,
-  resolveTarget,
+  resolveTargetDir,
   toError,
 } from "./lib.js";
 import {
@@ -633,7 +633,7 @@ const V2Setup = async (ctx: unknown) => {
     }
   }
   const instance = await setupV2(ctx as Parameters<typeof setupV2>[0], {
-    resolveDir: (raw: string) => ({ dir: resolveTarget(raw).dir }),
+    resolveDir: (raw: string) => ({ dir: resolveTargetDir(raw) }),
     overrides: v2Overrides,
     openDb: openV2Db,
     toast: emitToast,
