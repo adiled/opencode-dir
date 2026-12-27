@@ -14,7 +14,7 @@ import * as path from "node:path";
  * - Typing `/cd <space>` (or any dir command + trailing space) opens the
  *   picker automatically; pressing tab mid-path (/cd Doc<tab>) works too.
  * - The partial opens the picker at its deepest existing directory
- *   ("/cd /Users/adil/op" -> browses /Users/adil; missing "Doc" -> cwd).
+ *   ("/cd ~/pro" -> browses ~; missing "Doc" -> cwd).
  * - Picked paths are written back to the prompt, relative when under the
  *   cwd, absolute otherwise. No recommendations.
  *
@@ -69,7 +69,7 @@ function sessionDir(api: TuiPluginApi): string {
 
 /**
  * Deepest existing directory along a partial path — the browse root.
- * e.g. "/Users/adil/op" (op missing) -> /Users/adil; "Docum" (missing) ->
+ * e.g. "~/pro" (pro missing) -> ~; "Docum" (missing) ->
  * cwd; an existing path -> itself; "" -> cwd.
  */
 function resolveStart(cwd: string, partial: string): string {

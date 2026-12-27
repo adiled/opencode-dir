@@ -1,10 +1,12 @@
 /** @jsxImportSource @opentui/solid */
+import type { JSX } from "@opentui/solid";
 
 // @ts-nocheck
 import type {
   TuiPlugin,
   TuiPluginApi,
   TuiPluginModule,
+  TuiThemeCurrent,
 } from "@opencode-ai/plugin/tui";
 import { createMemo } from "solid-js";
 import * as path from "node:path";
@@ -23,8 +25,8 @@ function abbreviateHome(input: string, home: string): string {
   return "~" + path.sep + relative;
 }
 
-export function View(props: { api: TuiPluginApi; sessionID: string }): import("/Users/adil/opencode-dir/node_modules/solid-js/types/jsx").JSX.Element {
-  const theme = (): import("/Users/adil/opencode-dir/node_modules/@opencode-ai/plugin/dist/tui").TuiThemeCurrent => props.api.theme.current;
+export function View(props: { api: TuiPluginApi; sessionID: string }): JSX.Element {
+  const theme = (): TuiThemeCurrent => props.api.theme.current;
   const home = (process.env.HOME || "") as string;
   const pathInfo = createMemo(() => {
     const s = props.api.state.session.get(props.sessionID) as unknown as Record<string, unknown>;
@@ -102,7 +104,7 @@ export const tui: TuiPlugin = async (api): ReturnType<TuiPlugin> => {
   });
 };
 
-export function DirectoryView(props: { context: Record<string, never>; sessionID: string }): import("/Users/adil/opencode-dir/node_modules/solid-js/types/jsx").JSX.Element {
+export function DirectoryView(props: { context: Record<string, never>; sessionID: string }): JSX.Element {
   const context = props.context;
   const home = (process.env.HOME || "") as string;
   const session = createMemo(() => context.data.session.get(props.sessionID));
@@ -162,7 +164,7 @@ const V2Setup = async (context: Record<string, never>): Promise<() => void> => {
         }
       ).ui.slot({
         append: "sidebar.footer",
-        render: (props: Record<string, never>): import("/Users/adil/opencode-dir/node_modules/solid-js/types/jsx").JSX.Element => (
+        render: (props: Record<string, never>): JSX.Element => (
           <DirectoryView context={context} sessionID={props.sessionID} />
         ),
       }),

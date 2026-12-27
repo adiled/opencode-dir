@@ -1,6 +1,7 @@
 // @ts-nocheck
 
 /** @jsxImportSource @opentui/solid */
+import type { JSX } from "@opentui/solid";
 
 import { describe, it, expect } from "vitest"
 import { tui } from "./tui"
@@ -111,7 +112,7 @@ describe("tui", () => {
         },
       })
       const viewApi = { ...mockApi, app: { version: "9.9.9" }, state: { ...mockApi.state, path: { directory: "/tmp/primary/sub" }, vcs: { branch: "main" } } }
-      const App = (): import("/Users/adil/opencode-dir/node_modules/solid-js/types/jsx").JSX.Element => <View api={viewApi} sessionID="ses_test1234" />
+      const App = (): JSX.Element => <View api={viewApi} sessionID="ses_test1234" />
       const app = await (testRender as (fn: () => unknown) => Promise<{ renderer: { destroy: () => void } }>)(() => <App />)
       expect(app).toBeDefined()
       app.renderer.destroy()
