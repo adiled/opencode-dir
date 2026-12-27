@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "path"
 import { randomUUID } from "crypto"
 import { createRequire } from "module"
 import { toError, reportUnexpected, variantFor, durationFor } from "./lib.common.js"
-import { ensureV2Project, type V2ProjectResolution } from "./lib.v2.project.js"
+import { canonical, ensureV2Project, type V2ProjectResolution } from "./lib.v2.project.js"
 
 export type V2Effect = "allow" | "deny" | "ask"
 export type V2Rule = { action: string; resource: string; effect: V2Effect }
@@ -356,7 +356,12 @@ export async function runV2Command(
     return { status: "error", result: toError(e).message }
   }
 
-  v2Log({ event: "command.resolved", command, sessionID, target, dir })
+  // Canonicalize once, right after resolution: opencode lists and matches
+  // sessions against the canonical cwd (process.cwd resolves symlinks), so
+  // storing raw paths (e.g. /tmp -> /private/tmp on macOS) makes moved
+  // sessions disappear from /resume. See issue #54.
+  dir = canonical(dir)
+  v2Log({ event: "command.resolved", command, sessionID, target, dir, raw: target !== dir })
 
   if (command === "cd" || command === "mv") {
     let info: V2SessionInfo | null = null

@@ -14,8 +14,9 @@
  * 6. Kill server, clean up sandbox
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest"
+
 import { Database } from "./db"
-import { spawn, execSync } from "child_process"
+import { spawn, execSync, spawnSync } from "child_process"
 import { mkdtempSync, mkdirSync, existsSync, rmSync, writeFileSync, realpathSync } from "fs"
 import { join } from "path"
 import { tmpdir } from "os"
@@ -33,7 +34,10 @@ import {
 
 // ── Sandbox ─────────────────────────────────────────────────────────────────
 
-const SANDBOX = mkdtempSync(join(tmpdir(), "ocd-e2e-"))
+// Canonical (realpath'd) root: on macOS tmpdir() lives under /var/folders/...,
+// a symlink to /private/var/folders/... — the server resolves it, and comparing
+// raw sandbox paths against server-reported ones would never match.
+const SANDBOX = realpathSync(mkdtempSync(join(tmpdir(), "ocd-e2e-")))
 const DATA_DIR = join(SANDBOX, "data")
 const CONFIG_DIR = join(SANDBOX, "config")
 const PROJECT_DIR = join(SANDBOX, "project")
@@ -347,8 +351,7 @@ beforeAll(async () => {
 
   // Launch server — use built opencode binary, not bun filter. No --pure so the
   // plugin configured above actually loads.
-  const bin = process.env.OPENCODE_BIN || join(process.env.HOME ?? "", ".opencode/bin/opencode")
-  const cmd = existsSync(bin) ? bin : "opencode"
+  const cmd = OPENCODE_CMD
   serverProc = spawn(cmd, ["serve", "--port", String(PORT)], {
     cwd: PROJECT_DIR,
     env: {
@@ -408,7 +411,16 @@ afterAll(async () => {
 
 // ── Tests ───────────────────────────────────────────────────────────────────
 
-describe("e2e: server schema validation", () => {
+// A missing opencode binary is an environment fact, not a code failure: when
+// OPENCODE_BIN (or PATH) has no binary, the whole file reports as skipped
+// instead of failing — CI runs the portable suites and opt-in meat tests stay
+// explicitly opt-in.
+const OPENCODE_BIN = process.env.OPENCODE_BIN || join(process.env.HOME ?? "", ".opencode/bin/opencode")
+const OPENCODE_CMD = existsSync(OPENCODE_BIN) ? OPENCODE_BIN : "opencode"
+const hasOpencodeBinary = !spawnSync(OPENCODE_CMD, ["--version"], { stdio: "ignore" }).error
+const describeE2E = hasOpencodeBinary ? describe : describe.skip
+
+describeE2E("e2e: server schema validation", () => {
   it("server created a real migrated database", () => {
     const db = openDb()
     expect(hasSchema(db)).toBe(true)
@@ -429,7 +441,7 @@ describe("e2e: server schema validation", () => {
   })
 })
 
-describe("e2e: /cd command against real server DB", () => {
+describeE2E("e2e: /cd command against real server DB", () => {
   let sessionId: string
   const repoB = makeGitRepo("cd-target")
 
@@ -471,7 +483,7 @@ describe("e2e: /cd command against real server DB", () => {
   })
 })
 
-describe("e2e: /mv command against real server DB", () => {
+describeE2E("e2e: /mv command against real server DB", () => {
   let sessionId: string
   const repoTarget = makeGitRepo("mv-target")
 
@@ -492,7 +504,7 @@ describe("e2e: /mv command against real server DB", () => {
   })
 })
 
-describe("e2e: /add-dir command against real server DB", () => {
+describeE2E("e2e: /add-dir command against real server DB", () => {
   let sessionId: string
   const extraDir = makePlainDir("add-extra")
   const extraDir2 = makeGitRepo("add-extra2")
@@ -539,7 +551,7 @@ describe("e2e: /add-dir command against real server DB", () => {
   })
 })
 
-describe("e2e: /remove-dir command against real server DB", () => {
+describeE2E("e2e: /remove-dir command against real server DB", () => {
   let sessionId: string
   const extra = makePlainDir("remove-extra")
   beforeAll(async () => { sessionId = await apiCreateSession(); execAddDir(sessionId, extra) })
@@ -555,7 +567,7 @@ describe("e2e: /remove-dir command against real server DB", () => {
   })
 })
 
-describe("e2e: /vault against real server DB", () => {
+describeE2E("e2e: /vault against real server DB", () => {
   let sessionId: string
   beforeAll(async () => { sessionId = await apiCreateSession() })
   it("vault init/open/close flow", async () => {
@@ -572,7 +584,7 @@ describe("e2e: /vault against real server DB", () => {
   })
 })
 
-describe("e2e: error paths against real server DB", () => {
+describeE2E("e2e: error paths against real server DB", () => {
   let sessionId: string
 
   beforeAll(async () => {
@@ -606,7 +618,7 @@ describe("e2e: error paths against real server DB", () => {
   })
 })
 
-describe("e2e: cross-command flow against real server DB", () => {
+describeE2E("e2e: cross-command flow against real server DB", () => {
   let sessionId: string
   const repoCd = makeGitRepo("flow-cd")
   const repoMv = makeGitRepo("flow-mv")
@@ -653,7 +665,7 @@ describe("e2e: cross-command flow against real server DB", () => {
 // these tests drive real streaming turns (via the fake provider) and issue the
 // plugin's functions/commands mid-flight.
 
-describe("e2e: mid-turn execMove refuses while generating", () => {
+describeE2E("e2e: mid-turn execMove refuses while generating", () => {
   let sessionId: string
   let db: Database
   const target = makeGitRepo("mt-refuse-target")
@@ -676,7 +688,7 @@ describe("e2e: mid-turn execMove refuses while generating", () => {
   }, 30000)
 })
 
-describe("e2e: mid-turn rewriteMessages skips the streaming row", () => {
+describeE2E("e2e: mid-turn rewriteMessages skips the streaming row", () => {
   let sessionId: string
   let db: Database
 
@@ -713,7 +725,7 @@ describe("e2e: mid-turn rewriteMessages skips the streaming row", () => {
   }, 30000)
 })
 
-describe("e2e: /mv; command hook cancels the live turn and lands the move", () => {
+describeE2E("e2e: /mv; command hook cancels the live turn and lands the move", () => {
   let sessionId: string
   let db: Database
   const target = makeGitRepo("cmd-mv-target")
@@ -754,7 +766,7 @@ describe("e2e: /mv; command hook cancels the live turn and lands the move", () =
   }, 120000)
 })
 
-describe("e2e: /cd; command hook cancels the live turn and lands without rewriting history", () => {
+describeE2E("e2e: /cd; command hook cancels the live turn and lands without rewriting history", () => {
   let sessionId: string
   let db: Database
   const target = makeGitRepo("cmd-cd-target")
@@ -792,7 +804,7 @@ describe("e2e: /cd; command hook cancels the live turn and lands without rewriti
   }, 120000)
 })
 
-describe("e2e: /add-dir; command hook cancels the live turn and grants access", () => {
+describeE2E("e2e: /add-dir; command hook cancels the live turn and grants access", () => {
   let sessionId: string
   let db: Database
   const target = makeGitRepo("cmd-adddir-target")

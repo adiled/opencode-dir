@@ -22,7 +22,7 @@ function sha1(value: string): string {
 }
 
 /** Canonical absolute path (symlinks resolved), like opencode's FS.resolve. */
-function canonical(path: string): string {
+export function canonical(path: string): string {
   try {
     return realpathSync(path)
   } catch {

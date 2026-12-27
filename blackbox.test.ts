@@ -64,6 +64,12 @@ function resolvePath(p: string): string {
   return existsSync(p) ? realpathSync(p) : p
 }
 
+// Raw read of a directory value as stored (DB row / API field). Deliberately
+// NOT realpath'd: box paths are canonical (realpath'd at setup), so comparing
+// a raw stored value against them is what catches plugins that write raw
+// symlink paths (issue #54: raw != canonical on macOS /tmp -> /private/tmp).
+const rawDir = (p: string): string => p
+
 function makeSandbox(name: string): Sandbox {
   const root = mkdtempSync(join(tmpdir(), `ocd-blackbox-${name}-`))
   const data = join(root, "data")
@@ -395,7 +401,7 @@ function v1Runtime(binary: string): Runtime {
         apiDirectory: async (sessionID) => {
           const res = await fetch(`${url}/session/${sessionID}`)
           const data = (await res.json()) as { directory: string }
-          return resolvePath(data.directory)
+          return rawDir(data.directory)
         },
         apiPermissions: apiRules,
         dbDirectory: async (sessionID) => {
@@ -404,7 +410,7 @@ function v1Runtime(binary: string): Runtime {
             | { directory: string }
             | undefined
           db.close()
-          return resolvePath(row?.directory ?? "")
+          return rawDir(row?.directory ?? "")
         },
         dbPermissions: readRules,
         output,
@@ -472,7 +478,7 @@ function v2Runtime(binary: string): Runtime {
           | { directory: string }
           | undefined
         db.close()
-        return resolvePath(row?.directory ?? "")
+        return rawDir(row?.directory ?? "")
       }
       const headers = () => ({ Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}` })
       const session = await (
@@ -504,7 +510,7 @@ function v2Runtime(binary: string): Runtime {
         apiDirectory: async (sessionID) => {
           const res = await fetch(`${url}/api/session/${sessionID}`, { headers: headers() })
           const data = (await res.json()) as { data: { location: { directory: string } } }
-          return resolvePath(data.data.location.directory)
+          return rawDir(data.data.location.directory)
         },
         apiPermissions: async (sessionID) => {
           const res = await fetch(`${url}/api/session/${sessionID}`, { headers: headers() })
@@ -579,7 +585,7 @@ function runContract(rt: Runtime): void {
         await waitUntil(`${rt.id} plugin registers commands`, async () => {
           const id = await s.create()
           await s.run(id, "cd", box.repoA)
-          await waitUntil(`${rt.id} first move lands`, async () => (await s.apiDirectory(id)) === resolvePath(box.repoA))
+          await waitUntil(`${rt.id} first move lands`, async () => (await s.apiDirectory(id)) === box.repoA)
           return true
         })
       } catch (e) {
@@ -607,30 +613,30 @@ function runContract(rt: Runtime): void {
     it("registers every directory command", async () => {
       const id = await s.create()
       await s.run(id, "cd", box.repoB)
-      await waitUntil("registered command works", async () => (await s.apiDirectory(id)) === resolvePath(box.repoB))
+      await waitUntil("registered command works", async () => (await s.apiDirectory(id)) === box.repoB)
     })
 
     it("/cd moves the session and db agrees", async () => {
       const id = await s.create()
-      expect(await s.apiDirectory(id)).toBe(resolvePath(box.project))
+      expect(await s.apiDirectory(id)).toBe(box.project)
       await s.run(id, "cd", box.repoA)
-      await waitUntil("cd applied", async () => (await s.apiDirectory(id)) === resolvePath(box.repoA))
-      expect(await s.dbDirectory(id)).toBe(resolvePath(box.repoA))
+      await waitUntil("cd applied", async () => (await s.apiDirectory(id)) === box.repoA)
+      expect(await s.dbDirectory(id)).toBe(box.repoA)
     })
 
     it("/mv moves the session and db agrees", async () => {
       const id = await s.create()
       await s.run(id, "mv", box.repoB)
-      await waitUntil("mv applied", async () => (await s.apiDirectory(id)) === resolvePath(box.repoB))
-      expect(await s.dbDirectory(id)).toBe(resolvePath(box.repoB))
+      await waitUntil("mv applied", async () => (await s.apiDirectory(id)) === box.repoB)
+      expect(await s.dbDirectory(id)).toBe(box.repoB)
     })
 
     it("/cd resolves a relative target", async () => {
       const id = await s.create()
       const before = await s.apiDirectory(id)
-      expect(before).toBe(resolvePath(box.project))
+      expect(before).toBe(box.project)
       await s.run(id, "cd", "../repoB")
-      await waitUntil("relative cd applied", async () => (await s.apiDirectory(id)) === resolvePath(box.repoB))
+      await waitUntil("relative cd applied", async () => (await s.apiDirectory(id)) === box.repoB)
     })
 
     it("/cd to a nonexistent directory leaves the session put", async () => {
@@ -704,25 +710,25 @@ function runContract(rt: Runtime): void {
     it("holds a consistent state across mixed commands", async () => {
       const id = await s.create()
       await s.run(id, "cd", box.repoA)
-      await waitUntil("cd", async () => (await s.apiDirectory(id)) === resolvePath(box.repoA))
+      await waitUntil("cd", async () => (await s.apiDirectory(id)) === box.repoA)
       await s.run(id, "add-dir", box.extra)
       await waitUntil("add", async () => covers(await s.apiPermissions(id), box.extra))
       await s.run(id, "mv", box.repoB)
-      await waitUntil("mv", async () => (await s.apiDirectory(id)) === resolvePath(box.repoB))
-      expect(await s.apiDirectory(id)).toBe(resolvePath(box.repoB))
+      await waitUntil("mv", async () => (await s.apiDirectory(id)) === box.repoB)
+      expect(await s.apiDirectory(id)).toBe(box.repoB)
       expect(covers(await s.apiPermissions(id), box.extra)).toBe(true)
-      expect(await s.dbDirectory(id)).toBe(resolvePath(box.repoB))
+      expect(await s.dbDirectory(id)).toBe(box.repoB)
       expect(covers(s.dbPermissions(id), box.extra)).toBe(true)
     })
 
     it("keeps the session readable after mutations", async () => {
       const id = await s.create()
       await s.run(id, "cd", box.repoA)
-      await waitUntil("cd", async () => (await s.apiDirectory(id)) === resolvePath(box.repoA))
+      await waitUntil("cd", async () => (await s.apiDirectory(id)) === box.repoA)
       await s.run(id, "add-dir", box.extra)
       await waitUntil("add", async () => covers(await s.apiPermissions(id), box.extra))
       expect(typeof (await s.apiDirectory(id))).toBe("string")
-      expect(await s.dbDirectory(id)).toBe(resolvePath(box.repoA))
+      expect(await s.dbDirectory(id)).toBe(box.repoA)
     })
   })
 }

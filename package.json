@@ -24,7 +24,9 @@
     "test": "vitest run",
     "build": "rm -rf dist && mkdir -p dist && cp tui.tsx dist/tui.tsx && cp tui.picker.tsx dist/tui.picker.tsx",
     "prepublishOnly": "npm run build",
-    "lint": "oxlint --type-aware"
+    "lint": "oxlint --type-aware",
+    "test:e2e": "vitest run e2e.test.ts",
+    "test:blackbox": "node scripts/test-blackbox.mjs"
   },
   "keywords": [
     "opencode",
