@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
 import { createHash } from "crypto"
 import { execFileSync } from "child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "fs"
 import { tmpdir } from "os"
 import { join } from "path"
 import {
@@ -752,5 +752,32 @@ describe("v2 project resolution", () => {
     const row = d.sessions.get("ses_1")!
     expect(row.project_id).toBe(sha1("git-remote:github.com/acme/repo"))
     expect(row.path).toBe("packages/app")
+  })
+})
+
+describe("v2 mv into a symlinked directory", () => {
+  it("stores the canonical path so the session stays listable", async () => {
+    const root = mkdtempSync(join(realpathSync(tmpdir()), "ocd-symlink-"))
+    try {
+      const real = join(root, "real")
+      const link = join(root, "link")
+      mkdirSync(real)
+      symlinkSync(real, link)
+      expect(realpathSync(link)).not.toBe(link)
+
+      const d = deps({}, { ses_1: { id: "ses_1", directory: "/from", project_id: "prj_a", path: null, permission: null } })
+      d.resolveDir = () => ({ dir: link })
+      const out = await runV2Command(d, mockCtx(), "mv", { sessionID: "ses_1", prompt: { text: link }, delivery: "steer" })
+      expect(out.status).toBe("ok")
+
+      const row = d.sessions.get("ses_1")!
+      expect(row.directory).toBe(real)
+      expect(row.directory).not.toBe(link)
+
+      const perms = JSON.parse(row.permission!) as V2Rule[]
+      expect(perms.some((r) => r.action === "external_directory" && r.resource === `${real}/*`)).toBe(true)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
