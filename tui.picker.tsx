@@ -1,4 +1,5 @@
 /** @jsxImportSource @opentui/solid */
+import type { JSX } from "@opentui/solid";
 
 import type {
   TuiPromptRef,
@@ -254,7 +255,7 @@ export function pickerView(api: TuiPluginApi): void {
   try {
     api.slots.register({
       slots: {
-        session_prompt: (_ctx, props): import("/Users/adil/opencode-dir/node_modules/solid-js/types/jsx").JSX.Element => {
+        session_prompt: (_ctx, props): JSX.Element => {
           return (
             <api.ui.Prompt
               sessionID={props.session_id}
@@ -271,7 +272,7 @@ export function pickerView(api: TuiPluginApi): void {
             />
           );
         },
-        home_prompt: (_ctx, props): import("/Users/adil/opencode-dir/node_modules/solid-js/types/jsx").JSX.Element => {
+        home_prompt: (_ctx, props): JSX.Element => {
           return <api.ui.Prompt ref={forwardRef(api, props.ref)} />;
         },
       },

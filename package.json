@@ -16,7 +16,6 @@
     "lib.protocol.ts",
     "lib.v2.ts",
     "lib.v2.project.ts",
-    "lib.vault.ts",
     "db.ts",
     "dist/"
   ],

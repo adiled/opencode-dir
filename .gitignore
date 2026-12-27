@@ -4,5 +4,4 @@ e2e-patch.*
 AGENTS.md
 CLAUDE.md
 bun.lock
-*.age
 .opencode

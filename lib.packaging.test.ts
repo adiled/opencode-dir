@@ -42,7 +42,7 @@ describe("packaging (issues #22/#23) — ships, installs and LOADS", () => {
   it("tarball actually contains every runtime source file", () => {
     const tarball = packTarball()
     const listing = execFileSync("tar", ["tzf", tarball], { encoding: "utf-8" })
-    for (const f of ["package/index.ts", "package/lib.ts", "package/lib.common.ts", "package/lib.protocol.ts", "package/lib.vault.ts", "package/db.ts"]) {
+    for (const f of ["package/index.ts", "package/lib.ts", "package/lib.common.ts", "package/lib.protocol.ts", "package/db.ts"]) {
       expect(listing).toContain(f)
     }
     installTarball(tarball)
@@ -79,10 +79,9 @@ describe("packaging (issues #22/#23) — ships, installs and LOADS", () => {
     expect(pkg.dependencies?.["@opencode-ai/plugin"]).toBeUndefined()
   })
 
-  it("cold-load graph stays small (vault + db are dynamic imports)", () => {
+  it("cold-load graph stays small (db is dynamic import)", () => {
     const src = readFileSync(join(scratch, "index.ts"), "utf-8")
     const staticImports = [...src.matchAll(/^import[^\n]*from "(\.[^"]*)"/gm)].map((m) => m[1])
-    expect(staticImports).not.toContain("./lib.vault.js")
     expect(staticImports).not.toContain("./db.js")
     expect(staticImports).not.toContain("./lib.v2.js")
     expect(staticImports).not.toContain("./lib.protocol.js")
@@ -95,7 +94,7 @@ describe("packaging (issues #22/#23) — ships, installs and LOADS", () => {
     const input = { command: {} as Record<string, { description: string; template: string }> }
     await plugin.config!(input)
     expect(Object.keys(input.command).sort()).toEqual(
-      ["add-dir", "cd", "mv", "remove-dir", "vault"].sort(),
+      ["add-dir", "cd", "mv", "remove-dir"].sort(),
     )
   })
 })
