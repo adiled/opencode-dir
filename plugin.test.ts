@@ -7,14 +7,14 @@ import { tmpdir } from "os"
 import { join } from "path"
 
 describe("plugin config", () => {
-  it("registers all 5 slash commands", async () => {
+  it("registers all 4 slash commands", async () => {
     const fakeClient = {
       tui: { showToast: (): { catch: () => void; } => ({ catch: (): void => {} }) },
     }
     const plugin = await OpencodeDir({ client: fakeClient } as unknown as Parameters<typeof OpencodeDir>[0])
     const input = { command: {} as Record<string, { template: string; description: string }> }
     await plugin.config!(input)
-    expect(Object.keys(input.command).sort()).toEqual(["add-dir", "cd", "mv", "remove-dir", "vault"].sort())
+    expect(Object.keys(input.command).sort()).toEqual(["add-dir", "cd", "mv", "remove-dir"].sort())
     expect(input.command["remove-dir"].description).toMatch(/Revoke/)
   })
 

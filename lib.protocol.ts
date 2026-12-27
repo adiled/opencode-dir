@@ -86,11 +86,6 @@ export const commands: Record<
     description: "Revoke tool access to an additional directory",
     template: "Removed working directory: $ARGUMENTS.",
   },
-  vault: {
-    description:
-      "Encrypted vault: init|open|close <dir> encrypts at rest, decrypts per session",
-    template: "User interacted with vault ($ARGUMENTS). No action needed",
-  },
 };
 
 export const registry: Record<string, CommandProtocol> = {
@@ -98,7 +93,6 @@ export const registry: Record<string, CommandProtocol> = {
   mv: CdProtocol,
   "add-dir": AddDirProtocol,
   "remove-dir": AddDirProtocol,
-  vault: AddDirProtocol,
 };
 
 export async function runWithDriftCheck(
