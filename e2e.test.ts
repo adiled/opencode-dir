@@ -34,9 +34,6 @@ import {
 
 // ── Sandbox ─────────────────────────────────────────────────────────────────
 
-// Canonical (realpath'd) root: on macOS tmpdir() lives under /var/folders/...,
-// a symlink to /private/var/folders/... — the server resolves it, and comparing
-// raw sandbox paths against server-reported ones would never match.
 const SANDBOX = realpathSync(mkdtempSync(join(tmpdir(), "ocd-e2e-")))
 const DATA_DIR = join(SANDBOX, "data")
 const CONFIG_DIR = join(SANDBOX, "config")
@@ -411,10 +408,6 @@ afterAll(async () => {
 
 // ── Tests ───────────────────────────────────────────────────────────────────
 
-// A missing opencode binary is an environment fact, not a code failure: when
-// OPENCODE_BIN (or PATH) has no binary, the whole file reports as skipped
-// instead of failing — CI runs the portable suites and opt-in meat tests stay
-// explicitly opt-in.
 const OPENCODE_BIN = process.env.OPENCODE_BIN || join(process.env.HOME ?? "", ".opencode/bin/opencode")
 const OPENCODE_CMD = existsSync(OPENCODE_BIN) ? OPENCODE_BIN : "opencode"
 const hasOpencodeBinary = !spawnSync(OPENCODE_CMD, ["--version"], { stdio: "ignore" }).error

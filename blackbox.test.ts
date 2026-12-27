@@ -64,10 +64,6 @@ function resolvePath(p: string): string {
   return existsSync(p) ? realpathSync(p) : p
 }
 
-// Raw read of a directory value as stored (DB row / API field). Deliberately
-// NOT realpath'd: box paths are canonical (realpath'd at setup), so comparing
-// a raw stored value against them is what catches plugins that write raw
-// symlink paths (issue #54: raw != canonical on macOS /tmp -> /private/tmp).
 const rawDir = (p: string): string => p
 
 function makeSandbox(name: string): Sandbox {

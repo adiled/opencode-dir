@@ -11,8 +11,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS matters: raw != canonical paths (/tmp -> /private/tmp) happen
-        # there, which is exactly the bug class this suite must catch (#54).
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
