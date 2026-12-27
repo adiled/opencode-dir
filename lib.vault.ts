@@ -16,7 +16,7 @@ function keychainGet(key: string): string | null {
   } catch {}
   return null
 }
-function keychainSet(key: string, val: string) {
+function keychainSet(key: string, val: string): void {
   const { execSync } = require("child_process")
   if (process.platform === "darwin") {
     execSync(`security delete-generic-password -s "${key}" 2>/dev/null || true`); execSync(`security add-generic-password -s "${key}" -a "${process.env.USER}" -w "${val.replace(/"/g, '\\"')}" 2>/dev/null`)
@@ -44,7 +44,7 @@ export function getVaultPass(sessionId?: string): string | null {
   if (process.env.OPENCODE_DIR_VAULT_PASS) return process.env.OPENCODE_DIR_VAULT_PASS
   return null
 }
-export function setVaultPass(sessionId: string | null, pass: string) {
+export function setVaultPass(sessionId: string | null, pass: string): void {
   if (sessionId) keychainSet(`opencode-dir-vault-${sessionId}`, pass)
   else keychainSet("opencode-dir-vault-global", pass)
 }
@@ -67,7 +67,7 @@ function vaultRegistryPath(): string {
 function readRegistry(): Record<string, string> {
   try { return JSON.parse(readFileSync(vaultRegistryPath(), "utf-8")) } catch { return {} }
 }
-function writeRegistry(map: Record<string, string>) {
+function writeRegistry(map: Record<string, string>): void {
   try { mkdirSync(require("path").dirname(vaultRegistryPath()), { recursive: true }); writeFileSync(vaultRegistryPath(), JSON.stringify(map)) } catch {}
 }
 
@@ -75,11 +75,10 @@ function deriveKey(pass: string): Buffer {
   return createHash("sha256").update(pass).digest()
 }
 
-function encryptDir(dir: string, pass: string, out: string) {
+function encryptDir(dir: string, pass: string, out: string): void {
   const key = deriveKey(pass)
   const iv = randomBytes(12)
   const cipher = createCipheriv("aes-256-gcm", key, iv)
-  // tar-like: concat files as JSON
   const files: Record<string, string> = {}
   for (const f of readdirSync(dir)) {
     const p = join(dir, f)
@@ -91,7 +90,7 @@ function encryptDir(dir: string, pass: string, out: string) {
   writeFileSync(out, Buffer.concat([iv, tag, enc]))
 }
 
-function decryptDir(encFile: string, pass: string, outDir: string) {
+function decryptDir(encFile: string, pass: string, outDir: string): void {
   const key = deriveKey(pass)
   const buf = readFileSync(encFile)
   const iv = buf.subarray(0, 12)

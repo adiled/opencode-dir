@@ -14,7 +14,7 @@ function createTestDb(): Database {
   db.exec(`CREATE TABLE IF NOT EXISTS permission (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, action TEXT NOT NULL, resource TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL)`)
   return db
 }
-function stubSession(db: Database, id: string, projectId: string, dir: string) {
+function stubSession(db: Database, id: string, projectId: string, dir: string): void {
   ensureProject(db, projectId, dir)
   const now = Date.now()
   db.run(`INSERT INTO session (id, project_id, slug, directory, title, version, time_created, time_updated) VALUES (?, ?, 'test', ?, 'Test', 'v2', ?, ?)`, [id, projectId, dir, now, now])

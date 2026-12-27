@@ -522,7 +522,7 @@ export function buildV2Commands(deps: V2Deps, ctx: V2Context): V2CommandDefiniti
   return names.map((name) => ({
     name,
     description: DESCRIPTIONS[name],
-    execute: async (invocation: V2Invocation) => {
+    execute: async (invocation: V2Invocation): Promise<void> => {
       const outcome = await runV2Command(deps, ctx, name, invocation)
       v2Log({ event: "command.surface", command: name, sessionID: invocation.sessionID, outcome })
       if (deps.toast) {
@@ -597,7 +597,7 @@ export async function setupV2(ctx: V2Context, deps: V2Deps): Promise<{ dispose()
   v2Log({ event: "setup.done", commands: commands.length })
 
   return {
-    async dispose() {
+    async dispose(): Promise<void> {
       await toolReg.dispose()
       await shellReg.dispose()
       await commandReg.dispose()

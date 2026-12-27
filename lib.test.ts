@@ -33,12 +33,7 @@ import {
   waitForSettled,
 } from "./lib"
 
-// Allow test file to bypass the plugin-system guard
 initPluginGuard()
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 function createTestDb(): Database {
   const db = new Database(":memory:")
@@ -65,7 +60,7 @@ function createGitRepo(): string {
   return dir
 }
 
-function stubSession(db: Database, id: string, projectId: string, directory: string) {
+function stubSession(db: Database, id: string, projectId: string, directory: string): void {
   ensureProject(db, projectId, directory)
   const now = Date.now()
   db.run(
@@ -75,7 +70,7 @@ function stubSession(db: Database, id: string, projectId: string, directory: str
   )
 }
 
-function stubMessage(db: Database, id: string, sessionId: string, data: Record<string, unknown>) {
+function stubMessage(db: Database, id: string, sessionId: string, data: Record<string, unknown>): void {
   const now = Date.now()
   db.run(
     `INSERT INTO message (id, session_id, time_created, time_updated, data)
@@ -83,14 +78,6 @@ function stubMessage(db: Database, id: string, sessionId: string, data: Record<s
     [id, sessionId, now, now, JSON.stringify(data)],
   )
 }
-
-// ===========================================================================
-// Tests
-// ===========================================================================
-
-// ---------------------------------------------------------------------------
-// loadOverrides / persistOverrides
-// ---------------------------------------------------------------------------
 
 describe("overrides persistence", () => {
   let tmpDir: string
@@ -122,10 +109,6 @@ describe("overrides persistence", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// getInitialCommit
-// ---------------------------------------------------------------------------
-
 describe("getInitialCommit", () => {
   let repo: string
   let nonGit: string
@@ -151,10 +134,6 @@ describe("getInitialCommit", () => {
     rmSync(dir, { recursive: true, force: true })
   })
 })
-
-// ---------------------------------------------------------------------------
-// resolveTarget
-// ---------------------------------------------------------------------------
 
 describe("resolveTarget", () => {
   let repo: string
@@ -252,10 +231,6 @@ describe("resolveTarget", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Database helpers
-// ---------------------------------------------------------------------------
-
 describe("ensureProject", () => {
   it("creates a project row", () => {
     const db = createTestDb()
@@ -284,7 +259,6 @@ describe("ensureProject", () => {
       const db = createTestDb()
       ensureProject(db, "proj_sub", subdir)
       const row = db.query("SELECT worktree FROM project WHERE id = ?").get("proj_sub") as Record<string, unknown>
-      // Mirror opencode: worktree is the repo root, not the requested dir
       expect(row.worktree).toBe(realpathSync(repo))
       db.close()
     } finally {
@@ -349,7 +323,6 @@ describe("updateSession", () => {
 
     const row = db.query("SELECT directory, path FROM session WHERE id = ?").get("ses_1") as Record<string, unknown>
     expect(row.directory).toBe("/repo/src/app")
-    // Mirrors opencode's sessionPath(): relative(worktree, cwd), "/"-normalized
     expect(row.path).toBe("src/app")
     db.close()
   })
@@ -389,8 +362,6 @@ describe("updateSession", () => {
     ensureProject(db, "proj_new", "/repo")
     updateSession(db, "ses_1", "/repo/src/app", "proj_new")
 
-    // Mirrors opencode's Session.list caller: input.path = sessionPath(worktree, cwd)
-    // an empty input.path disables the filter (whole-project listing).
     const listedWhenOpenedAt = (cwd: string): number => {
       const inputPath = relative("/repo", cwd)
       if (!inputPath) {
@@ -404,10 +375,10 @@ describe("updateSession", () => {
       return row.c
     }
 
-    expect(listedWhenOpenedAt("/repo/src/app")).toBe(1) // exact location
-    expect(listedWhenOpenedAt("/repo/src")).toBe(1) // ancestor bucket (LIKE path/%)
-    expect(listedWhenOpenedAt("/repo")).toBe(1) // worktree root: whole-project listing
-    expect(listedWhenOpenedAt("/old")).toBe(0) // never under the old directory
+    expect(listedWhenOpenedAt("/repo/src/app")).toBe(1)
+    expect(listedWhenOpenedAt("/repo/src")).toBe(1)
+    expect(listedWhenOpenedAt("/repo")).toBe(1)
+    expect(listedWhenOpenedAt("/old")).toBe(0)
     db.close()
   })
 })
@@ -488,7 +459,7 @@ describe("rewriteMessages", () => {
     expect(result.skipped).toBe(1)
 
     const msg1 = db.query("SELECT data FROM message WHERE id = ?").get("msg_1") as Record<string, unknown>
-    expect(JSON.parse(msg1.data).path.cwd).toBe("/old") // untouched
+    expect(JSON.parse(msg1.data).path.cwd).toBe("/old")
     const msg2 = db.query("SELECT data FROM message WHERE id = ?").get("msg_2") as Record<string, unknown>
     expect(JSON.parse(msg2.data).path.cwd).toBe("/new")
     db.close()
@@ -550,7 +521,6 @@ describe("waitForSettled", () => {
     let cancelled = 0
     const settled = await waitForSettled(db, "ses_1", async () => {
       cancelled++
-      // simulate the abort handler finalizing the live turn
       const rows = db.query("SELECT id, data FROM message WHERE session_id = ?").all("ses_1") as {
         id: string
         data: string
@@ -579,10 +549,6 @@ describe("waitForSettled", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// execMove (integration)
-// ---------------------------------------------------------------------------
-
 describe("execMove", () => {
   let repo: string
   let db: Database
@@ -607,12 +573,11 @@ describe("execMove", () => {
     expect(result.oldDir).toBe("/old")
     expect(result.newDir).toBe(repo)
 
-    // messages NOT rewritten
     const session = getSessionInfo(db, "ses_1")!
     expect(session.directory).toBe(repo)
     expect(session.projectId).toBe(projectId)
     const msg = db.query("SELECT data FROM message WHERE id = ?").get("msg_1") as Record<string, unknown>
-    expect(JSON.parse(msg.data).path.cwd).toBe("/old") // unchanged
+    expect(JSON.parse(msg.data).path.cwd).toBe("/old")
   })
 
   it("mv: updates session AND rewrites messages", () => {
@@ -658,7 +623,6 @@ describe("execMove", () => {
     const result = execMove("ses_1", repo, true, db)
     expect(result.result).toContain("refusing to move it mid-turn")
 
-    // Nothing was mutated
     const session = getSessionInfo(db, "ses_1")!
     expect(session.directory).toBe("/old")
     expect(session.projectId).toBe("proj_old")
@@ -707,15 +671,10 @@ describe("execMove", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// getDbPath
-// ---------------------------------------------------------------------------
-
 describe("getDbPath", () => {
   const origEnv = { ...process.env }
 
   afterEach(() => {
-    // Restore environment
     delete process.env.OPENCODE_DB
     delete process.env.OPENCODE_CHANNEL
     delete process.env.OPENCODE_DISABLE_CHANNEL_DB
@@ -762,10 +721,6 @@ describe("getDbPath", () => {
     expect(getDbPath()).toBe(":memory:")
   })
 })
-
-// ---------------------------------------------------------------------------
-// appendDirPermission
-// ---------------------------------------------------------------------------
 
 describe("appendDirPermission", () => {
   it("appends permission rule to session with no existing permissions", () => {
@@ -849,10 +804,6 @@ describe("appendDirPermission", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// hasSchema
-// ---------------------------------------------------------------------------
-
 describe("hasSchema", () => {
   it("returns true for a database with the session table", () => {
     const db = createTestDb()
@@ -866,10 +817,6 @@ describe("hasSchema", () => {
     db.close()
   })
 })
-
-// ---------------------------------------------------------------------------
-// execAddDir (integration)
-// ---------------------------------------------------------------------------
 
 describe("execAddDir", () => {
   let repo: string
@@ -991,10 +938,6 @@ describe("refreshOpencodeVersion", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// removeDirPermission (unit)
-// ---------------------------------------------------------------------------
-
 describe("removeDirPermission", () => {
   it("removes a permission rule by pattern", () => {
     const db = createTestDb()
@@ -1050,10 +993,6 @@ describe("removeDirPermission", () => {
     db.close()
   })
 })
-
-// ---------------------------------------------------------------------------
-// execRemoveDir (integration)
-// ---------------------------------------------------------------------------
 
 describe("execRemoveDir", () => {
   let repo: string

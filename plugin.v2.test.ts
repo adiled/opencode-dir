@@ -15,8 +15,6 @@ describe("V1/V2 dual plugin shape", () => {
     expect(def.id).toBe("opencode-dir")
     expect(typeof def.tui).toBe("function")
     expect(typeof def.setup).toBe("function")
-    // The `effect` hook would drag the 46 MB `effect` package into every
-    // consumer's install; the host falls back to `setup` when it is absent.
     expect(def.effect).toBeUndefined()
   })
 
@@ -54,10 +52,10 @@ describe("V1/V2 dual plugin shape", () => {
     const ctx = {
       app: { name: "opencode", version: "2.0.20", channel: "stable" },
       options: {},
-      command: { transform: async () => ({ dispose: async () => {} }) },
-      session: { get: async () => ({ permissions: [], location: { directory: "/tmp" } }), update: async () => {} },
-      shell: { hook: async () => ({ dispose: async () => {} }) },
-      tool: { hook: async () => ({ dispose: async () => {} }) },
+      command: { transform: async (): Promise<{ dispose: () => Promise<void>; }> => ({ dispose: async (): Promise<void> => {} }) },
+      session: { get: async (): Promise<{ permissions: never[]; location: { directory: string; }; }> => ({ permissions: [], location: { directory: "/tmp" } }), update: async (): Promise<void> => {} },
+      shell: { hook: async (): Promise<{ dispose: () => Promise<void>; }> => ({ dispose: async (): Promise<void> => {} }) },
+      tool: { hook: async (): Promise<{ dispose: () => Promise<void>; }> => ({ dispose: async (): Promise<void> => {} }) },
       rpc: undefined,
     }
     const { default: mod } = await import("./index.ts")
@@ -69,7 +67,7 @@ describe("V1/V2 dual plugin shape", () => {
 })
 
 describe("v2 tui setup", () => {
-  function mockContext() {
+  function mockContext(): { ctx: Record<string, never>; claims: Record<string, unknown>[]; toasts: Record<string, unknown>[]; emit: (event: unknown) => void | undefined; slotDisposed: () => boolean; listenDisposed: () => boolean; } {
     const claims: Array<Record<string, unknown>> = []
     const toasts: Array<Record<string, unknown>> = []
     let listener: ((event: unknown) => void) | undefined
@@ -77,20 +75,20 @@ describe("v2 tui setup", () => {
     let listenDisposed = false
     const ctx: Record<string, never> = {
       ui: {
-        slot: (claim: Record<string, unknown>) => {
+        slot: (claim: Record<string, unknown>): () => void => {
           claims.push(claim)
           return () => {
             slotDisposed = true
           }
         },
         toast: {
-          show: (input: Record<string, unknown>) => {
+          show: (input: Record<string, unknown>): void => {
             toasts.push(input)
           },
         },
       },
       data: {
-        listen: (handler: (event: unknown) => void) => {
+        listen: (handler: (event: unknown) => void): () => void => {
           listener = handler
           return () => {
             listenDisposed = true
@@ -98,14 +96,14 @@ describe("v2 tui setup", () => {
         },
       },
     }
-    const emit = (event: unknown) => listener?.(event)
+    const emit = (event: unknown): void | undefined => listener?.(event)
     return {
       ctx,
       claims,
       toasts,
       emit,
-      slotDisposed: () => slotDisposed,
-      listenDisposed: () => listenDisposed,
+      slotDisposed: (): boolean => slotDisposed,
+      listenDisposed: (): boolean => listenDisposed,
     }
   }
 

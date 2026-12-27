@@ -9,9 +9,8 @@ import { join } from "path"
 describe("plugin config", () => {
   it("registers all 5 slash commands", async () => {
     const fakeClient = {
-      tui: { showToast: () => ({ catch: () => {} }) },
+      tui: { showToast: (): { catch: () => void; } => ({ catch: (): void => {} }) },
     }
-    // Mock fs-dependent parts: initPluginGuard and state dir
     const plugin = await OpencodeDir({ client: fakeClient } as unknown as Parameters<typeof OpencodeDir>[0])
     const input = { command: {} as Record<string, { template: string; description: string }> }
     await plugin.config!(input)
@@ -33,20 +32,20 @@ describe("plugin config", () => {
 describe("plugin command.execute.before", () => {
   let tmp: string
   const fakeClient = {
-    app: { log: () => Promise.resolve() },
-    tui: { showToast: () => ({ catch: () => {} }) },
-    session: { abort: () => Promise.resolve() },
+    app: { log: (): Promise<void> => Promise.resolve() },
+    tui: { showToast: (): { catch: () => void; } => ({ catch: (): void => {} }) },
+    session: { abort: (): Promise<void> => Promise.resolve() },
   }
 
-  function makeSessionInput(command: string, args: string, sessionID = "ses_1") {
+  function makeSessionInput(command: string, args: string, sessionID = "ses_1"): { plugin: Awaited<ReturnType<typeof OpencodeDir>> | null; input: { command: string; sessionID: string; arguments: string; }; output: { parts: unknown[]; }; load(): Promise<void>; run(): Promise<unknown>; } {
     return {
       plugin: null as Awaited<ReturnType<typeof OpencodeDir>> | null,
       input: { command, sessionID, arguments: args },
       output: { parts: [] as unknown[] },
-      async load() {
+      async load(): Promise<void> {
         this.plugin = await OpencodeDir({ client: fakeClient } as unknown as Parameters<typeof OpencodeDir>[0])
       },
-      async run() {
+      async run(): Promise<unknown> {
         if (!this.plugin) await this.load()
         await this.plugin!["command.execute.before"]!(
           this.input as never,

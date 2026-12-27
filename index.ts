@@ -1,7 +1,4 @@
 import type { Plugin } from "@opencode-ai/plugin";
-// NOTE: lib.protocol is imported lazily (see config hook and V2Setup below)
-// so a packaging slip can never again kill the whole plugin at load time
-// (issues #22/#23: v1.2.4 omitted lib.protocol.ts from npm `files`).
 import { mkdirSync } from "fs";
 import { homedir } from "os";
 import {
@@ -31,8 +28,6 @@ import {
   logBody,
   type Logger,
 } from "./lib.common.js";
-// NOTE: lib.vault + db are imported lazily too (see the /vault and system
-// transform hooks below) so the plugin's cold-load graph stays small.
 
 const home = process.env.HOME || process.env.USERPROFILE || homedir();
 const STATE_DIR = `${process.env.XDG_DATA_HOME || home + "/.local/share"}/opencode`;
@@ -40,17 +35,11 @@ const OVERRIDES_FILE = `${STATE_DIR}/opencode-dir-overrides.json`;
 
 const dirOverrides: Map<string, Override> = loadOverrides(OVERRIDES_FILE);
 
-// ── Commands ────────────────────────────────────────────────────────────────
-
-// /cd  — change session directory (no message rewrite)
-// /mv  — move session directory AND rewrite message paths
-// /add-dir — grant tool access to an additional directory
-
-export const OpencodeDir: Plugin = async ({ client }) => {
+export const OpencodeDir: Plugin = async ({ client }): ReturnType<Plugin> => {
   initPluginGuard();
   mkdirSync(STATE_DIR, { recursive: true });
 
-  const log: Logger = async (message, extra) => {
+  const log: Logger = async (message, extra): ReturnType<Logger> => {
     try {
       await client.app.log(logBody(message, extra));
     } catch {}
@@ -80,7 +69,6 @@ export const OpencodeDir: Plugin = async ({ client }) => {
       .catch(() => {});
   }
 
-  // Non-blocking self-update check — purges cache if newer version exists
   const updateResult = await checkForUpdate();
   await log("opencode-dir update check", { ...updateResult });
   if (updateResult.updated) {
@@ -95,7 +83,6 @@ export const OpencodeDir: Plugin = async ({ client }) => {
       })
       .catch(() => {});
   } else if (updateResult.error) {
-    // Report detailed error to Sentry for debugging
     void report({
       kind: "update",
       error: new Error(updateResult.error),
@@ -106,7 +93,7 @@ export const OpencodeDir: Plugin = async ({ client }) => {
   }
 
   return {
-    config: async (input) => {
+    config: async (input): Promise<void> => {
       const { commands } = await import("./lib.protocol.js");
       input.command ??= {};
       for (const [name, info] of Object.entries(commands))
@@ -116,8 +103,8 @@ export const OpencodeDir: Plugin = async ({ client }) => {
         };
     },
 
-    "command.execute.before": async (input, output) => {
-      const setParts = (text: string | null) => {
+    "command.execute.before": async (input, output): Promise<void> => {
+      const setParts = (text: string | null): void => {
         output.parts.length = 0;
         if (text !== null) {
           output.parts.push({
@@ -133,7 +120,6 @@ export const OpencodeDir: Plugin = async ({ client }) => {
         command: input.command,
         sessionID: input.sessionID,
       });
-      // per-command protocol drift check
       try {
         const { registry, runWithDriftCheck } =
           await import("./lib.protocol.js");
@@ -171,7 +157,6 @@ export const OpencodeDir: Plugin = async ({ client }) => {
         const target = rest.join(" ").trim();
         const { getVaultPass, needVaultPassFile, vaultInit, vaultOpen, vaultClose } =
           await import("./lib.vault.js");
-        // /vault init with no dir = set/change passphrase (even if env set)
         if (sub === "init" && !target) {
           try {
             const { writeFileSync, mkdirSync } = await import("fs");
@@ -208,7 +193,6 @@ export const OpencodeDir: Plugin = async ({ client }) => {
             .catch(() => {});
           return;
         }
-        // prompt for passphrase via tui if not env
         if (!target && sub !== "list") {
           setParts(null);
           await client.tui
@@ -497,7 +481,7 @@ export const OpencodeDir: Plugin = async ({ client }) => {
       }
     },
 
-    "tool.execute.before": async (input, output) => {
+    "tool.execute.before": async (input, output): Promise<void> => {
       try {
         const override = dirOverrides.get(input.sessionID);
         if (!override) return;
@@ -508,7 +492,6 @@ export const OpencodeDir: Plugin = async ({ client }) => {
 
         const { newDir } = override;
 
-        // Inject newDir as default path for tools that fall back to Instance.directory
         if (input.tool === "bash") {
           if (!output.args.workdir) output.args.workdir = newDir;
         } else if (input.tool === "glob" || input.tool === "grep") {
@@ -519,7 +502,7 @@ export const OpencodeDir: Plugin = async ({ client }) => {
       }
     },
 
-    "shell.env": async (input, output) => {
+    "shell.env": async (input, output): Promise<void> => {
       try {
         const override = dirOverrides.get(input.sessionID ?? "");
         if (!override) return;
@@ -530,7 +513,7 @@ export const OpencodeDir: Plugin = async ({ client }) => {
       }
     },
 
-    "experimental.chat.system.transform": async (input, output) => {
+    "experimental.chat.system.transform": async (input, output): Promise<void> => {
       try {
         const override = dirOverrides.get(input.sessionID ?? "");
         if (override) {
@@ -539,7 +522,6 @@ export const OpencodeDir: Plugin = async ({ client }) => {
             `Working directory: ${override.newDir}`,
           );
         }
-        // Reflect add-dir: show additional directories from permission (legacy + new table)
         const sid = input.sessionID;
         if (sid) {
           try {
@@ -550,7 +532,6 @@ export const OpencodeDir: Plugin = async ({ client }) => {
               const dirs = perms
                 .filter((r) => r.permission === "external_directory")
                 .map((r) => r.pattern.replace(/\/\*$/, ""));
-              // Also include permission table entries for this project
               if (info) {
                 try {
                   const rows = db
@@ -565,7 +546,6 @@ export const OpencodeDir: Plugin = async ({ client }) => {
                 } catch {}
               }
               if (dirs.length) {
-                // Remove primary from list (already shown as Working directory)
                 const primary = override?.newDir ?? info?.directory;
                 const extra = dirs.filter((d) => d !== primary);
                 if (extra.length) {
@@ -586,7 +566,7 @@ export const OpencodeDir: Plugin = async ({ client }) => {
 
 let v2LogSinkInstalled = false;
 
-const installV2LogSink = (log: Logger) => {
+const installV2LogSink = (log: Logger): void => {
   if (v2LogSinkInstalled) return;
   v2LogSinkInstalled = true;
   void import("./lib.v2.js").then(({ setV2LogSink }) => setV2LogSink(log));
@@ -595,7 +575,7 @@ const installV2LogSink = (log: Logger) => {
 const v2Overrides = new Map<string, string>();
 for (const [sessionID, override] of dirOverrides) v2Overrides.set(sessionID, override.newDir);
 
-const V2Setup = async (ctx: unknown) => {
+const V2Setup = async (ctx: unknown): Promise<() => void> => {
   const { v2Log, v2Report, reportV2Skip } = await import("./lib.v2.js");
   const domains = ctx as Record<string, Record<string, unknown> | undefined>;
   const required = ["command.transform", "session.get", "session.update", "shell.hook", "tool.hook"] as const;
@@ -622,7 +602,7 @@ const V2Setup = async (ctx: unknown) => {
   if (typeof host.rpc?.register === "function") {
     try {
       const registration = await host.rpc.register(TOAST_RPC, {});
-      emitToast = (input) => {
+      emitToast = (input): void => {
         void Promise.resolve(registration.events.emit("toast" as never, input as never)).catch((e) => {
           v2Report("toast.emit.failed", e);
         });
@@ -633,11 +613,11 @@ const V2Setup = async (ctx: unknown) => {
     }
   }
   const instance = await setupV2(ctx as Parameters<typeof setupV2>[0], {
-    resolveDir: (raw: string) => ({ dir: resolveTargetDir(raw) }),
+    resolveDir: (raw: string): { dir: string; } => ({ dir: resolveTargetDir(raw) }),
     overrides: v2Overrides,
     openDb: openV2Db,
     toast: emitToast,
-    persistOverrides: () => {
+    persistOverrides: (): void => {
       for (const [sessionID, dir] of v2Overrides) dirOverrides.set(sessionID, { oldDir: dir, newDir: dir });
       persistOverrides(OVERRIDES_FILE, dirOverrides);
     },

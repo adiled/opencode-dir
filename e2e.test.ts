@@ -1,18 +1,3 @@
-/**
- * End-to-end tests for opencode-dir plugin commands.
- *
- * These tests launch a real opencode server (headless) with a sandboxed data
- * directory. The server runs drizzle migrations to create the real schema —
- * so we test against opencode's actual database, not a hand-written copy.
- *
- * Flow:
- * 1. Start `opencode serve --pure` with isolated XDG dirs
- * 2. Wait for the server to be ready (poll /session)
- * 3. Create sessions via the HTTP API
- * 4. Run plugin commands (execMove, execAddDir) against the real DB
- * 5. Verify results via both direct DB reads and HTTP API
- * 6. Kill server, clean up sandbox
- */
 import { describe, it, expect, beforeAll, afterAll } from "vitest"
 
 import { Database } from "./db"
@@ -31,8 +16,6 @@ import {
   isGenerating,
   rewriteMessages,
 } from "./lib"
-
-// ── Sandbox ─────────────────────────────────────────────────────────────────
 
 const SANDBOX = realpathSync(mkdtempSync(join(tmpdir(), "ocd-e2e-")))
 const DATA_DIR = join(SANDBOX, "data")
@@ -94,7 +77,6 @@ async function waitForServer(url: string, timeoutMs = 30000): Promise<void> {
   throw new Error(`Server did not become ready within ${timeoutMs}ms`)
 }
 
-/** Check that a port is free by trying to listen on it briefly. */
 async function assertPortFree(port: number): Promise<void> {
   const net = await import("net")
   return new Promise((resolve, reject) => {
@@ -108,7 +90,6 @@ async function assertPortFree(port: number): Promise<void> {
   })
 }
 
-/** Kill the server process with SIGTERM, escalating to SIGKILL after 3s. */
 function killServer(): Promise<void> {
   return new Promise((resolve) => {
     if (!serverProc) return resolve()
@@ -116,7 +97,7 @@ function killServer(): Promise<void> {
     serverProc = null
 
     let resolved = false
-    const done = () => {
+    const done = (): void => {
       if (resolved) return
       resolved = true
       resolve()
@@ -125,13 +106,10 @@ function killServer(): Promise<void> {
     proc.on("exit", done)
     proc.on("error", done)
 
-    // Try graceful SIGTERM first
     proc.kill("SIGTERM")
 
-    // Escalate to SIGKILL after 3 seconds
     setTimeout(() => {
       try { proc.kill("SIGKILL") } catch {}
-      // Give SIGKILL 1s to take effect, then resolve anyway
       setTimeout(done, 1000)
     }, 3000)
   })
@@ -155,7 +133,6 @@ async function apiGetSession(id: string): Promise<{ id: string; directory: strin
 }
 
 async function apiSendMessage(sessionId: string, message: string): Promise<void> {
-  // async prompt — the fake provider starts an in-flight turn we can test against
   await fetch(`${SERVER_URL}/session/${sessionId}/prompt_async`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -214,7 +191,7 @@ function openDb(): Database {
   return new Database(dbPath)
 }
 
-function readSession(sessionId: string) {
+function readSession(sessionId: string): { session: { directory: string; projectId: string; } | null; currentDir: string | null; permissions: unknown[]; } {
   const db = openDb()
   const session = getSessionInfo(db, sessionId)
   const currentDir = getCurrentDirectory(db, sessionId)
@@ -222,11 +199,6 @@ function readSession(sessionId: string) {
   db.close()
   return { session, currentDir, permissions }
 }
-
-// ── Fake OpenAI-compatible provider ─────────────────────────────────────────
-// Streams a slow deterministic reply so tests have a real in-flight turn to
-// run commands against. opencode reaches it via a config declared provider
-// (bundled @ai-sdk/openai-compatible, fully offline).
 
 class FakeProvider {
   private server: Server
@@ -236,7 +208,7 @@ class FakeProvider {
   constructor() {
     this.server = createServer((req, res) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1")
-      const collect = (cb: (body: string) => void) => {
+      const collect = (cb: (body: string) => void): void => {
         let body = ""
         req.on("data", (c: Buffer) => (body += c.toString()))
         req.on("end", () => cb(body))
@@ -270,14 +242,14 @@ class FakeProvider {
     await new Promise<void>((resolve) => this.server.close(() => resolve()))
   }
 
-  private emitChat(res: ServerResponse, tokens: number) {
+  private emitChat(res: ServerResponse, tokens: number): void {
     res.writeHead(200, {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache",
       Connection: "keep-alive",
     })
     const created = Math.floor(Date.now() / 1000)
-    const chunk = (content: string, finish: string | null) => ({
+    const chunk = (content: string, finish: string | null): { id: string; object: string; created: number; model: string; choices: { index: number; delta: { role: string; content: string; }; finish_reason: string | null; }[]; } => ({
       id: "chatcmpl-fake",
       object: "chat.completion.chunk",
       created,
@@ -285,7 +257,7 @@ class FakeProvider {
       choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: finish }],
     })
     let i = 0
-    const send = () => {
+    const send = (): void => {
       if (i >= tokens) {
         res.write(`data: ${JSON.stringify(chunk("", "stop"))}\n\n`)
         res.write("data: [DONE]\n\n")
@@ -302,26 +274,19 @@ class FakeProvider {
 
 let serverOutput = ""
 
-// ── Server lifecycle ────────────────────────────────────────────────────────
-
 beforeAll(async () => {
   process.env.OPENCODE_DIR_TEST = "1"
-  // Ensure port is free before starting (prevents collisions from zombie servers)
   await assertPortFree(PORT)
 
-  // Create sandbox dirs
   mkdirSync(DATA_DIR, { recursive: true })
   mkdirSync(join(CONFIG_DIR, "opencode"), { recursive: true })
   mkdirSync(PROJECT_DIR, { recursive: true })
 
-  // Fake provider must be up before config is written (config needs its port)
   fakeProvider = new FakeProvider()
   await fakeProvider.start()
   const provProbe = await fetch(`http://127.0.0.1:${fakeProvider.port}/v1/models`)
   if (!provProbe.ok) throw new Error(`fake provider not reachable: ${provProbe.status} ${await provProbe.text()}`)
 
-  // Sandbox config: fake provider + opencode-dir plugin, so command hooks run
-  // against a real live server. Provider api = baseURL known to openai-compatible.
   writeFileSync(
     join(CONFIG_DIR, "opencode", "opencode.json"),
     JSON.stringify({
@@ -339,15 +304,12 @@ beforeAll(async () => {
     }),
   )
 
-  // Initialize PROJECT_DIR as a git repo (server needs a valid project dir)
   execSync("git init && git config commit.gpgsign false && git commit --allow-empty -m init", {
     cwd: PROJECT_DIR,
     stdio: "ignore",
     env: GIT_ENV,
   })
 
-  // Launch server — use built opencode binary, not bun filter. No --pure so the
-  // plugin configured above actually loads.
   const cmd = OPENCODE_CMD
   serverProc = spawn(cmd, ["serve", "--port", String(PORT)], {
     cwd: PROJECT_DIR,
@@ -361,7 +323,6 @@ beforeAll(async () => {
     stdio: ["ignore", "pipe", "pipe"],
   })
 
-  // Capture output for debugging
   serverOutput = ""
   serverProc.stdout?.on("data", (d: Buffer) => { serverOutput += d.toString() })
   serverProc.stderr?.on("data", (d: Buffer) => { serverOutput += d.toString() })
@@ -374,7 +335,6 @@ beforeAll(async () => {
     throw e
   }
 
-  // Determine DB path — server uses "local" channel when run from source
   const localDb = join(DATA_DIR, "opencode", "opencode-local.db")
   const defaultDb = join(DATA_DIR, "opencode", "opencode.db")
   if (existsSync(localDb)) {
@@ -385,12 +345,10 @@ beforeAll(async () => {
     throw new Error(`No DB found in ${DATA_DIR}/opencode after server start`)
   }
 
-  // Point our plugin's getDbPath() at the real server DB
   process.env.OPENCODE_DB = dbPath
 }, 120000)
 
-// ── Crash-proof cleanup: kill server on ANY exit ─────────────────────────────
-const cleanup = () => { killServer().catch(() => {}) }
+const cleanup = (): void => { killServer().catch(() => {}) }
 process.on("exit", cleanup)
 process.on("SIGINT", () => { cleanup(); process.exit(130) })
 process.on("SIGTERM", () => { cleanup(); process.exit(143) })
@@ -401,12 +359,9 @@ afterAll(async () => {
   if (fakeProvider) await fakeProvider.close().catch(() => {})
   fakeProvider = null
   delete process.env.OPENCODE_DB
-  // Give the OS a moment to release the port before sandbox removal
   await new Promise((r) => setTimeout(r, 500))
   try { rmSync(SANDBOX, { recursive: true, force: true }) } catch {}
 })
-
-// ── Tests ───────────────────────────────────────────────────────────────────
 
 const OPENCODE_BIN = process.env.OPENCODE_BIN || join(process.env.HOME ?? "", ".opencode/bin/opencode")
 const OPENCODE_CMD = existsSync(OPENCODE_BIN) ? OPENCODE_BIN : "opencode"
@@ -440,7 +395,6 @@ describeE2E("e2e: /cd command against real server DB", () => {
 
   beforeAll(async () => {
     sessionId = await apiCreateSession()
-    // Verify session was created via API
     const session = await apiGetSession(sessionId)
     expect(session.id).toBe(sessionId)
   })
@@ -486,7 +440,6 @@ describeE2E("e2e: /mv command against real server DB", () => {
 
   it("moves session and updates DB", () => {
     const result = execMove(sessionId, repoTarget, true)
-    // May or may not have messages to rewrite — session is fresh
     expect(result.result).toMatch(/Session (moved|directory changed)/)
     expect(result.newDir).toBe(repoTarget)
   })
@@ -514,7 +467,6 @@ describeE2E("e2e: /add-dir command against real server DB", () => {
 
   it("session directory unchanged", () => {
     const { session } = readSession(sessionId)
-    // Session still points to original project dir
     expect(session!.directory).not.toBe(extraDir)
   })
 
@@ -652,11 +604,6 @@ describeE2E("e2e: cross-command flow against real server DB", () => {
     expect(session.directory).toBe(repoMv)
   })
 })
-// ── Mid-turn scenarios ──────────────────────────────────────────────────────
-// Everything above runs commands against idle sessions. The issue-#28 class of
-// bugs surfaced only when a command landed while a turn was generating, so
-// these tests drive real streaming turns (via the fake provider) and issue the
-// plugin's functions/commands mid-flight.
 
 describeE2E("e2e: mid-turn execMove refuses while generating", () => {
   let sessionId: string

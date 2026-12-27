@@ -18,11 +18,9 @@ import {
 
 export { UserError, toError, getVersion, getOpencodeVersion, refreshOpencodeVersion, resetOpencodeVersionCache, MIN_OPENCODE_VERSION, meetsMinVersion, reportError }
 
-// Guard: only allow execMove / execAddDir when called from within opencode's plugin system.
 let _pluginInitialized = false
-/** Marks this module as being used by opencode's plugin loader. */
-export function initPluginGuard() { _pluginInitialized = true }
-function checkGuard() {
+export function initPluginGuard(): void { _pluginInitialized = true }
+function checkGuard(): void {
   if (!_pluginInitialized && typeof process !== "undefined" && !process.env.OPENCODE_DIR_TEST) {
     throw new Error(
       "opencode-dir functions must be called from within the opencode plugin system. " +
@@ -31,18 +29,11 @@ function checkGuard() {
   }
 }
 
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Overrides
-// ---------------------------------------------------------------------------
-
 export interface Override {
   oldDir: string
   newDir: string
 }
 
-/** Loads session directory overrides from a JSON file on disk. */
 export function loadOverrides(path: string): Map<string, Override> {
   try {
     const entries = JSON.parse(readFileSync(path, "utf-8")) as [string, Override][]
@@ -52,15 +43,9 @@ export function loadOverrides(path: string): Map<string, Override> {
   }
 }
 
-/** Persists session directory overrides to disk (owner-only). */
-export function persistOverrides(path: string, map: Map<string, Override>) {
+export function persistOverrides(path: string, map: Map<string, Override>): void {
   writeFileSync(path, JSON.stringify([...map.entries()]), { mode: 0o600 })
 }
-
-
-// ---------------------------------------------------------------------------
-// Version check
-// ---------------------------------------------------------------------------
 
 export interface UpdateResult {
   updated: boolean
@@ -69,11 +54,6 @@ export interface UpdateResult {
   error?: string
 }
 
-/**
- * Check npm registry for a newer version and purge opencode's plugin cache
- * so it re-installs on next launch. Does NOT install - just invalidates.
- * Returns the result so the caller can toast the user to restart.
- */
 export async function checkForUpdate(): Promise<UpdateResult> {
   const currentVersion = getVersion()
   if (currentVersion === "unknown") return { updated: false }
@@ -93,13 +73,8 @@ export async function checkForUpdate(): Promise<UpdateResult> {
     const latest = data.version
     if (!latest) return { updated: false }
 
-    // Already up to date (or running newer/dev)
     if (meetsMinVersion(currentVersion, latest)) return { updated: false }
 
-    // Purge opencode's arborist cache so it re-resolves on next launch.
-    // opencode caches npm plugins at: $XDG_CACHE_HOME/opencode/packages/<pkg>/
-    // Deleting node_modules + package-lock.json forces Arborist.loadVirtual()
-    // to fail, which triggers a fresh reify() with the latest version.
     const home = homedir()
     const cacheBase = resolve(
       process.env.XDG_CACHE_HOME || resolve(home, ".cache"),
@@ -112,7 +87,6 @@ export async function checkForUpdate(): Promise<UpdateResult> {
     return { updated: true, from: currentVersion, to: latest }
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
-    // Don't report aborts or network errors - expected in offline environments
     if (!msg.includes("abort")) {
       void reportError(new Error(`Update check failed: ${msg}`))
     }
@@ -120,17 +94,6 @@ export async function checkForUpdate(): Promise<UpdateResult> {
   }
 }
 
-
-// ---------------------------------------------------------------------------
-// Git
-// ---------------------------------------------------------------------------
-
-/**
- * Resolves the initial commit hash for a git repository, matching
- * opencode's `Project.fromDirectory` logic:
- * 1. Check `.git/opencode` cache file first (same as opencode)
- * 2. Fall back to `git rev-list --max-parents=0 --all`, sorted, first.
- */
 export function getInitialCommit(dir: string): string | null {
   const gitDir = join(dir, ".git")
 
@@ -138,7 +101,6 @@ export function getInitialCommit(dir: string): string | null {
     return null
   }
 
-  // Step 1: Check opencode's cache file first (same as opencode does)
   try {
     const cacheFile = join(gitDir, "opencode")
     if (existsSync(cacheFile)) {
@@ -147,7 +109,6 @@ export function getInitialCommit(dir: string): string | null {
     }
   } catch {}
 
-  // Step 2: Fall back to git rev-list and CACHE the result (so opencode matches)
   try {
     const output = execSync("git rev-list --max-parents=0 --all", {
       cwd: dir,
@@ -168,15 +129,6 @@ export function getInitialCommit(dir: string): string | null {
   }
 }
 
-/**
- * Resolves the opencode database path, mirroring the logic in
- * `packages/opencode/src/storage/db.ts → Database.getChannelPath()` and
- * `packages/opencode/src/global/index.ts → Global.Path.data`.
- *
- * opencode uses `xdg-basedir` which resolves to:
- *   XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share')
- * on all platforms (including Windows).
- */
 export function getDbPath(): string {
   const homeDir = process.env.HOME || process.env.USERPROFILE || homedir()
   const dataDir = resolve(
@@ -184,7 +136,6 @@ export function getDbPath(): string {
     "opencode",
   )
 
-  // OPENCODE_DB override (mirrors Flag.OPENCODE_DB)
   const dbOverride = process.env.OPENCODE_DB
   if (dbOverride) {
     if (dbOverride === ":memory:") return dbOverride
@@ -192,7 +143,6 @@ export function getDbPath(): string {
     return resolve(dataDir, dbOverride)
   }
 
-  // Channel-based naming
   const channel = process.env.OPENCODE_CHANNEL ?? "latest"
   if (["latest", "beta", "prod"].includes(channel) || process.env.OPENCODE_DISABLE_CHANNEL_DB) {
     return resolve(dataDir, "opencode.db")
@@ -201,7 +151,6 @@ export function getDbPath(): string {
   return resolve(dataDir, `opencode-${safe}.db`)
 }
 
-// Validate that a Database-like object has a working query/run method
 function assertValidDb(db: Database, fn: string): void {
   if (!db || typeof db.query !== "function" || typeof db.run !== "function") {
     throw new Error(
@@ -211,7 +160,6 @@ function assertValidDb(db: Database, fn: string): void {
   }
 }
 
-/** Returns true if the database has the tables the plugin needs. */
 export function hasSchema(db: Database): boolean {
   assertValidDb(db, "hasSchema")
   const row = db
@@ -220,14 +168,7 @@ export function hasSchema(db: Database): boolean {
   return !!row
 }
 
-
-
-/**
- * Creates the minimal schema required by the plugin in a fresh database.
- *
- * Only used in tests - production relies on opencode's drizzle migrations.
- */
-export function createSchema(db: Database) {
+export function createSchema(db: Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS project (
       id TEXT PRIMARY KEY,
@@ -273,7 +214,6 @@ export function createSchema(db: Database) {
   `)
 }
 
-/** Git top-level of dir's repo (canonicalized); dir itself when git is unavailable. */
 export function gitRoot(dir: string): string {
   try {
     const out = execSync("git rev-parse --show-toplevel", {
@@ -288,11 +228,8 @@ export function gitRoot(dir: string): string {
   }
 }
 
-/** Creates a project row if one does not already exist. */
-export function ensureProject(db: Database, projectId: string, worktree: string) {
+export function ensureProject(db: Database, projectId: string, worktree: string): void {
   if (db.query("SELECT id FROM project WHERE id = ?").get(projectId)) return
-  // Mirror opencode: git projects store the repo root as worktree (set once,
-  // never mutated); the global project always uses "/".
   const real = projectId === "global" ? "/" : gitRoot(worktree)
 
   const now = Date.now()
@@ -310,7 +247,6 @@ function hasPermissionTable(db: Database): boolean {
   } catch { return false }
 }
 
-/** True when the session table has opencode's `path` column (opencode >= 1.18). */
 function hasPathColumn(db: Database): boolean {
   try {
     const cols = db.query(`PRAGMA table_info(session)`).all() as { name: string }[]
@@ -318,16 +254,6 @@ function hasPathColumn(db: Database): boolean {
   } catch { return false }
 }
 
-/**
- * Updates a session's directory, project, and permission in one statement.
- *
- * Appends an `external_directory` allow rule to `session.permission` so
- * `PermissionNext` auto-allows tool access to the target tree.
- * Preserves existing permission rules (e.g. from prior /cd, /mv, /add-dir).
- * `prompt()` loads the session AFTER `command.execute.before` fires,
- * so the rule is available when tools run.
- * Atomic: session + permission table in one BEGIN IMMEDIATE.
- */
 export function updateSession(
   db: Database,
   sessionId: string,
@@ -346,8 +272,6 @@ export function updateSession(
   const permission = JSON.stringify(existing)
   const hasPermTable = hasPermissionTable(db)
   const hasPathCol = hasPathColumn(db)
-  // Recompute session.path like opencode's sessionPath(): relative to the
-  // project worktree. NULL when the target is outside the worktree.
   const projectRow = db
     .query("SELECT worktree FROM project WHERE id = ?")
     .get(newProjectId) as { worktree?: string } | null
@@ -425,7 +349,6 @@ export async function waitForSettled(
   return false
 }
 
-
 export function rewriteMessages(
   db: Database,
   sessionId: string,
@@ -470,14 +393,10 @@ export function rewriteMessages(
   return { total: messages.length, rewritten, skipped }
 }
 
-/**
- * Resolves a user-provided path to an absolute directory.
- */
 export function resolveTargetDir(targetPath: string): string {
   const home = process.env.HOME || process.env.USERPROFILE || homedir()
   let cleaned = targetPath.trim().replace(/^["']|["']$/g, "").replace(/["']/g, "")
   cleaned = cleaned.replace(/^~/, home)
-  // Windows double paste: C:\a\"C:\b" → take last C:\
   let lastWin = -1
   for (let i = cleaned.length - 3; i >= 0; i--) {
     if (/[A-Za-z]/.test(cleaned[i]!) && cleaned[i + 1] === ":" && (cleaned[i + 2] === "\\" || cleaned[i + 2] === "/")) { lastWin = i; break }
@@ -499,18 +418,12 @@ export function resolveTargetDir(targetPath: string): string {
   return dir
 }
 
-/**
- * Resolves a user-provided path to an absolute directory and its
- * project ID. Uses the git initial commit hash when available,
- * falls back to "global" for non-git directories.
- */
 export function resolveTarget(targetPath: string): { dir: string; projectId: string } {
   const dir = resolveTargetDir(targetPath)
   const projectId = getInitialCommit(dir) ?? "global"
   return { dir, projectId }
 }
 
-/** Reads session directory and project ID from the database. */
 export function getSessionInfo(
   db: Database,
   sessionId: string,
@@ -522,10 +435,6 @@ export function getSessionInfo(
   return { directory: row.directory, projectId: row.project_id }
 }
 
-/**
- * Scans early assistant messages for `path.cwd` to determine the
- * directory the session was originally operating in.
- */
 export function getCurrentDirectory(db: Database, sessionId: string): string | null {
   const rows = db
     .query("SELECT data FROM message WHERE session_id = ? ORDER BY rowid ASC LIMIT 10")
@@ -543,11 +452,6 @@ export function getCurrentDirectory(db: Database, sessionId: string): string | n
   return null
 }
 
-// ---------------------------------------------------------------------------
-// Core operation
-// ---------------------------------------------------------------------------
-
-/** Reads existing permission rules from a session row. */
 export function getSessionPermissions(db: Database, sessionId: string): unknown[] {
   const row = db
     .query("SELECT permission FROM session WHERE id = ?")
@@ -560,11 +464,6 @@ export function getSessionPermissions(db: Database, sessionId: string): unknown[
   }
 }
 
-/**
- * Removes (un-grants) an external_directory permission for a session.
- * Handles both legacy session.permission JSON and new permission table (PermissionSaved).
- * Atomic: both tables in one BEGIN IMMEDIATE.
- */
 export function removeDirPermission(db: Database, sessionId: string, dir: string): number {
   const pattern = dir + "/*"
   const info = getSessionInfo(db, sessionId)
@@ -597,13 +496,10 @@ export function removeDirPermission(db: Database, sessionId: string, dir: string
   return totalRemoved > 0 ? totalRemoved : 0
 }
 
-/** Appends an external_directory permission without touching directory or project. Handles both legacy and new tables. Atomic. */
 export function appendDirPermission(db: Database, sessionId: string, dir: string): number {
   const pattern = dir + "/*"
   const info = getSessionInfo(db, sessionId)
   if (!info) return 0
-  // /add-dir on the session's own dir or project worktree: containsPath()
-  // already treats those as inside the project, so the rule would be dead code.
   const own = db
     .query("SELECT worktree FROM project WHERE id = ?")
     .get(info.projectId) as { worktree?: string } | null
@@ -625,7 +521,6 @@ const alreadyLegacy = existing.some(
   }
   if (alreadyLegacy && alreadySaved) return -1
   if (alreadyLegacy || alreadySaved) {
-    // Repair missing side atomically, still duplicate
     const tx = db.transaction(() => {
       if (!alreadyLegacy) {
         existing.push({ permission: "external_directory", pattern, action: "allow" })
@@ -676,13 +571,6 @@ export interface ExecResult {
   newDir?: string
 }
 
-/**
- * Moves a session to a new directory.
- *
- * @param rewrite - When true (`/mv`), rewrites message history paths.
- *   When false (`/cd`), leaves history intact.
- * @param db - Optional database instance (uses default path if omitted).
- */
 export function execMove(
   sessionId: string,
   targetPath: string,
@@ -733,7 +621,6 @@ export function execMove(
       return { result: msg, status: "error" }
     }
 
-    // Write opencode's cache so it uses the same projectId
     try {
       const cacheFile = join(dir, ".git", "opencode")
       writeFileSync(cacheFile, projectId)
@@ -766,17 +653,6 @@ export function execMove(
   }
 }
 
-/**
- * Removes tool access to a previously-granted external directory for a session.
- *
- * The session's working directory is left untouched; only the permission
- * entries for the given path are cleared.
- *
- * @param sessionId - Session ID to revoke access from.
- * @param targetPath - Path to the directory being removed.
- * @param db - Optional database instance (uses default path if omitted).
- * @returns Result with a user-facing message.
- */
 export function execRemoveDir(
   sessionId: string,
   targetPath: string,
@@ -837,15 +713,6 @@ export function execRemoveDir(
   }
 }
 
-/**
- * Grants tool access to an additional directory without changing the
- * session's working directory, project, or message history.
- *
- * @param sessionId - Session ID to grant access to.
- * @param targetPath - Path to the directory to add.
- * @param db - Optional database instance (uses default path if omitted).
- * @returns Number of rows affected (≥ 1 on success, 0 if session not found, -1 for duplicate).
- */
 export function execAddDir(
   sessionId: string,
   targetPath: string,
