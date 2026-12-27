@@ -585,7 +585,7 @@ function runContract(rt: Runtime): void {
         await waitUntil(`${rt.id} plugin registers commands`, async () => {
           const id = await s.create()
           await s.run(id, "cd", box.repoA)
-          await waitUntil(`${rt.id} first move lands`, async () => (await s.apiDirectory(id)) === box.repoA))
+          await waitUntil(`${rt.id} first move lands`, async () => (await s.apiDirectory(id)) === box.repoA)
           return true
         })
       } catch (e) {
@@ -613,30 +613,30 @@ function runContract(rt: Runtime): void {
     it("registers every directory command", async () => {
       const id = await s.create()
       await s.run(id, "cd", box.repoB)
-      await waitUntil("registered command works", async () => (await s.apiDirectory(id)) === box.repoB))
+      await waitUntil("registered command works", async () => (await s.apiDirectory(id)) === box.repoB)
     })
 
     it("/cd moves the session and db agrees", async () => {
       const id = await s.create()
-      expect(await s.apiDirectory(id)).toBe(box.project))
+      expect(await s.apiDirectory(id)).toBe(box.project)
       await s.run(id, "cd", box.repoA)
-      await waitUntil("cd applied", async () => (await s.apiDirectory(id)) === box.repoA))
-      expect(await s.dbDirectory(id)).toBe(box.repoA))
+      await waitUntil("cd applied", async () => (await s.apiDirectory(id)) === box.repoA)
+      expect(await s.dbDirectory(id)).toBe(box.repoA)
     })
 
     it("/mv moves the session and db agrees", async () => {
       const id = await s.create()
       await s.run(id, "mv", box.repoB)
-      await waitUntil("mv applied", async () => (await s.apiDirectory(id)) === box.repoB))
-      expect(await s.dbDirectory(id)).toBe(box.repoB))
+      await waitUntil("mv applied", async () => (await s.apiDirectory(id)) === box.repoB)
+      expect(await s.dbDirectory(id)).toBe(box.repoB)
     })
 
     it("/cd resolves a relative target", async () => {
       const id = await s.create()
       const before = await s.apiDirectory(id)
-      expect(before).toBe(box.project))
+      expect(before).toBe(box.project)
       await s.run(id, "cd", "../repoB")
-      await waitUntil("relative cd applied", async () => (await s.apiDirectory(id)) === box.repoB))
+      await waitUntil("relative cd applied", async () => (await s.apiDirectory(id)) === box.repoB)
     })
 
     it("/cd to a nonexistent directory leaves the session put", async () => {
@@ -710,25 +710,25 @@ function runContract(rt: Runtime): void {
     it("holds a consistent state across mixed commands", async () => {
       const id = await s.create()
       await s.run(id, "cd", box.repoA)
-      await waitUntil("cd", async () => (await s.apiDirectory(id)) === box.repoA))
+      await waitUntil("cd", async () => (await s.apiDirectory(id)) === box.repoA)
       await s.run(id, "add-dir", box.extra)
       await waitUntil("add", async () => covers(await s.apiPermissions(id), box.extra))
       await s.run(id, "mv", box.repoB)
-      await waitUntil("mv", async () => (await s.apiDirectory(id)) === box.repoB))
-      expect(await s.apiDirectory(id)).toBe(box.repoB))
+      await waitUntil("mv", async () => (await s.apiDirectory(id)) === box.repoB)
+      expect(await s.apiDirectory(id)).toBe(box.repoB)
       expect(covers(await s.apiPermissions(id), box.extra)).toBe(true)
-      expect(await s.dbDirectory(id)).toBe(box.repoB))
+      expect(await s.dbDirectory(id)).toBe(box.repoB)
       expect(covers(s.dbPermissions(id), box.extra)).toBe(true)
     })
 
     it("keeps the session readable after mutations", async () => {
       const id = await s.create()
       await s.run(id, "cd", box.repoA)
-      await waitUntil("cd", async () => (await s.apiDirectory(id)) === box.repoA))
+      await waitUntil("cd", async () => (await s.apiDirectory(id)) === box.repoA)
       await s.run(id, "add-dir", box.extra)
       await waitUntil("add", async () => covers(await s.apiPermissions(id), box.extra))
       expect(typeof (await s.apiDirectory(id))).toBe("string")
-      expect(await s.dbDirectory(id)).toBe(box.repoA))
+      expect(await s.dbDirectory(id)).toBe(box.repoA)
     })
   })
 }
