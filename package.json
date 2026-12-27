@@ -26,7 +26,6 @@
     "prepublishOnly": "npm run build",
     "lint": "oxlint --type-aware",
     "no-comments": "node scripts/no-comments.mjs",
-    "return-types": "node scripts/return-types.mjs",
     "test:e2e": "vitest run e2e.test.ts",
     "test:blackbox": "node scripts/test-blackbox.mjs"
   },

@@ -294,7 +294,7 @@ describe("v2 command execution", () => {
     const order: string[] = []
     const notifyCtx = mockCtx()
     const hostMove = notifyCtx.session.move.bind(notifyCtx.session)
-    notifyCtx.session.move = async (input) => {
+    notifyCtx.session.move = async (input): Promise<void> => {
       order.push("api")
       await hostMove(input)
     }
@@ -303,7 +303,7 @@ describe("v2 command execution", () => {
       { ses_1: { id: "ses_1", directory: "/from", project_id: "prj_a", path: null, permission: null } },
     )
     const dbRun = notifyDeps.db.run.bind(notifyDeps.db)
-    notifyDeps.db.run = (sql: string, args?: unknown[]) => {
+    notifyDeps.db.run = (sql: string, args?: unknown[]): unknown => {
       if (sql.startsWith("UPDATE session_v2")) order.push("db")
       return dbRun(sql, args)
     }
@@ -313,7 +313,7 @@ describe("v2 command execution", () => {
 
   it("still moves the session when session.move throws", async () => {
     const failingCtx = mockCtx()
-    failingCtx.session.move = async () => {
+    failingCtx.session.move = async (): Promise<never> => {
       throw new Error("host refused")
     }
     const out = await runV2Command(d, failingCtx, "cd", invoke("cd", "/target"))
@@ -469,7 +469,7 @@ describe("v2 command execution", () => {
 
   it("reports a host update failure", async () => {
     const broken = mockCtx()
-    broken.session.update = async () => {
+    broken.session.update = async (): Promise<never> => {
       throw new Error("nope")
     }
     const out = await runV2Command(d, broken, "add-dir", invoke("add-dir", "/extra"))
@@ -534,7 +534,7 @@ describe("v2 setup", () => {
     const ctx = mockCtx()
     const toasts: Array<Record<string, unknown>> = []
     const d = deps({}, { ses_1: { id: "ses_1", directory: "/from", project_id: "prj_a", path: null, permission: null } })
-    d.toast = (input) => toasts.push(input as Record<string, unknown>)
+    d.toast = (input): number => toasts.push(input as Record<string, unknown>)
     const commands = buildV2Commands(d, ctx)
     await commands[0]!.execute({ sessionID: "ses_1", prompt: { text: "/target" }, delivery: "steer" })
     expect(toasts).toHaveLength(1)
@@ -546,7 +546,7 @@ describe("v2 setup", () => {
     const ctx = mockCtx()
     const toasts: Array<Record<string, unknown>> = []
     const d = deps()
-    d.toast = (input) => toasts.push(input as Record<string, unknown>)
+    d.toast = (input): number => toasts.push(input as Record<string, unknown>)
     const commands = buildV2Commands(d, ctx)
     await commands[0]!.execute({ sessionID: "ses_1", prompt: { text: "" }, delivery: "steer" })
     expect(toasts).toHaveLength(1)
@@ -556,7 +556,7 @@ describe("v2 setup", () => {
   it("keeps running when the toast emitter throws", async () => {
     const ctx = mockCtx()
     const d = deps({}, { ses_1: { id: "ses_1", directory: "/from", project_id: "prj_a", path: null, permission: null } })
-    d.toast = () => {
+    d.toast = (): never => {
       throw new Error("bus gone")
     }
     const commands = buildV2Commands(d, ctx)
@@ -690,7 +690,7 @@ describe("v2 project resolution", () => {
   it("moves a session to a never-opened non-git directory with the matching project id", async () => {
     const target = tempDir()
     const d = deps({}, { ses_1: { id: "ses_1", directory: "/from", project_id: "prj_a", path: null, permission: null } })
-    d.resolveDir = () => ({ dir: target })
+    d.resolveDir = (): { dir: string; } => ({ dir: target })
     const out = await runV2Command(d, mockCtx(), "mv", {
       sessionID: "ses_1",
       prompt: { text: target },
@@ -710,7 +710,7 @@ describe("v2 project resolution", () => {
     const target = tempDir()
     const d = deps({}, { ses_1: { id: "ses_1", directory: "/from", project_id: "prj_a", path: null, permission: null } })
     d.db.projects.set("prj_stale", { id: "prj_stale", worktree: target, vcs: "git" })
-    d.resolveDir = () => ({ dir: target })
+    d.resolveDir = (): { dir: string; } => ({ dir: target })
     await runV2Command(d, mockCtx(), "mv", { sessionID: "ses_1", prompt: { text: target }, delivery: "steer" })
     const row = d.sessions.get("ses_1")!
     expect(row.project_id).toBe(sha1(`directory:${target}`))
@@ -723,7 +723,7 @@ describe("v2 project resolution", () => {
     const expected = sha1(`directory:${target}`)
     const d = deps({}, { ses_1: { id: "ses_1", directory: "/from", project_id: "prj_a", path: null, permission: null } })
     d.db.projects.set(expected, { id: expected, worktree: target, vcs: null })
-    d.resolveDir = () => ({ dir: target })
+    d.resolveDir = (): { dir: string; } => ({ dir: target })
     await runV2Command(d, mockCtx(), "mv", { sessionID: "ses_1", prompt: { text: target }, delivery: "steer" })
     expect(d.sessions.get("ses_1")!.project_id).toBe(expected)
     expect(d.db.projects.size).toBe(1)
@@ -733,7 +733,7 @@ describe("v2 project resolution", () => {
     const repo = makeGitRepo("https://github.com/acme/repo.git")
     const expected = sha1("git-remote:github.com/acme/repo")
     const d = deps({}, { ses_1: { id: "ses_1", directory: "/from", project_id: "prj_a", path: null, permission: null } })
-    d.resolveDir = () => ({ dir: repo })
+    d.resolveDir = (): { dir: string; } => ({ dir: repo })
     await runV2Command(d, mockCtx(), "mv", { sessionID: "ses_1", prompt: { text: repo }, delivery: "steer" })
     const row = d.sessions.get("ses_1")!
     expect(row.project_id).toBe(expected)
@@ -747,7 +747,7 @@ describe("v2 project resolution", () => {
     const sub = join(repo, "packages", "app")
     mkdirSync(sub, { recursive: true })
     const d = deps({}, { ses_1: { id: "ses_1", directory: "/from", project_id: "prj_a", path: null, permission: null } })
-    d.resolveDir = () => ({ dir: sub })
+    d.resolveDir = (): { dir: string; } => ({ dir: sub })
     await runV2Command(d, mockCtx(), "mv", { sessionID: "ses_1", prompt: { text: sub }, delivery: "steer" })
     const row = d.sessions.get("ses_1")!
     expect(row.project_id).toBe(sha1("git-remote:github.com/acme/repo"))
@@ -766,7 +766,7 @@ describe("v2 mv into a symlinked directory", () => {
       expect(realpathSync(link)).not.toBe(link)
 
       const d = deps({}, { ses_1: { id: "ses_1", directory: "/from", project_id: "prj_a", path: null, permission: null } })
-      d.resolveDir = () => ({ dir: link })
+      d.resolveDir = (): { dir: string; } => ({ dir: link })
       const out = await runV2Command(d, mockCtx(), "mv", { sessionID: "ses_1", prompt: { text: link }, delivery: "steer" })
       expect(out.status).toBe("ok")
 

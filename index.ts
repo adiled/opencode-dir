@@ -602,7 +602,7 @@ const V2Setup = async (ctx: unknown): Promise<() => void> => {
   if (typeof host.rpc?.register === "function") {
     try {
       const registration = await host.rpc.register(TOAST_RPC, {});
-      emitToast = (input) => {
+      emitToast = (input): void => {
         void Promise.resolve(registration.events.emit("toast" as never, input as never)).catch((e) => {
           v2Report("toast.emit.failed", e);
         });
