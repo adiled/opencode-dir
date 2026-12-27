@@ -1,7 +1,4 @@
 import type { Plugin } from "@opencode-ai/plugin";
-// NOTE: lib.protocol is imported lazily (see config hook and V2Setup below)
-// so a packaging slip can never again kill the whole plugin at load time
-// (issues #22/#23: v1.2.4 omitted lib.protocol.ts from npm `files`).
 import { mkdirSync } from "fs";
 import { homedir } from "os";
 import {
@@ -31,20 +28,12 @@ import {
   logBody,
   type Logger,
 } from "./lib.common.js";
-// NOTE: lib.vault + db are imported lazily too (see the /vault and system
-// transform hooks below) so the plugin's cold-load graph stays small.
 
 const home = process.env.HOME || process.env.USERPROFILE || homedir();
 const STATE_DIR = `${process.env.XDG_DATA_HOME || home + "/.local/share"}/opencode`;
 const OVERRIDES_FILE = `${STATE_DIR}/opencode-dir-overrides.json`;
 
 const dirOverrides: Map<string, Override> = loadOverrides(OVERRIDES_FILE);
-
-// ── Commands ────────────────────────────────────────────────────────────────
-
-// /cd  — change session directory (no message rewrite)
-// /mv  — move session directory AND rewrite message paths
-// /add-dir — grant tool access to an additional directory
 
 export const OpencodeDir: Plugin = async ({ client }) => {
   initPluginGuard();
@@ -80,7 +69,6 @@ export const OpencodeDir: Plugin = async ({ client }) => {
       .catch(() => {});
   }
 
-  // Non-blocking self-update check — purges cache if newer version exists
   const updateResult = await checkForUpdate();
   await log("opencode-dir update check", { ...updateResult });
   if (updateResult.updated) {
@@ -95,14 +83,12 @@ export const OpencodeDir: Plugin = async ({ client }) => {
       })
       .catch(() => {});
   } else if (updateResult.error) {
-    // Report detailed error to Sentry for debugging
     void report({
       kind: "update",
       error: new Error(updateResult.error),
       currentVersion: getVersion() ?? "unknown",
       url: "https://registry.npmjs.org/opencode-dir/latest",
     });
-    // Suppress toast on error - don't show update available toast on failure
   }
 
   return {
@@ -133,7 +119,6 @@ export const OpencodeDir: Plugin = async ({ client }) => {
         command: input.command,
         sessionID: input.sessionID,
       });
-      // per-command protocol drift check
       try {
         const { registry, runWithDriftCheck } =
           await import("./lib.protocol.js");
@@ -171,7 +156,6 @@ export const OpencodeDir: Plugin = async ({ client }) => {
         const target = rest.join(" ").trim();
         const { getVaultPass, needVaultPassFile, vaultInit, vaultOpen, vaultClose } =
           await import("./lib.vault.js");
-        // /vault init with no dir = set/change passphrase (even if env set)
         if (sub === "init" && !target) {
           try {
             const { writeFileSync, mkdirSync } = await import("fs");
@@ -208,7 +192,6 @@ export const OpencodeDir: Plugin = async ({ client }) => {
             .catch(() => {});
           return;
         }
-        // prompt for passphrase via tui if not env
         if (!target && sub !== "list") {
           setParts(null);
           await client.tui
@@ -508,7 +491,6 @@ export const OpencodeDir: Plugin = async ({ client }) => {
 
         const { newDir } = override;
 
-        // Inject newDir as default path for tools that fall back to Instance.directory
         if (input.tool === "bash") {
           if (!output.args.workdir) output.args.workdir = newDir;
         } else if (input.tool === "glob" || input.tool === "grep") {
@@ -539,7 +521,6 @@ export const OpencodeDir: Plugin = async ({ client }) => {
             `Working directory: ${override.newDir}`,
           );
         }
-        // Reflect add-dir: show additional directories from permission (legacy + new table)
         const sid = input.sessionID;
         if (sid) {
           try {
@@ -550,7 +531,6 @@ export const OpencodeDir: Plugin = async ({ client }) => {
               const dirs = perms
                 .filter((r) => r.permission === "external_directory")
                 .map((r) => r.pattern.replace(/\/\*$/, ""));
-              // Also include permission table entries for this project
               if (info) {
                 try {
                   const rows = db
@@ -565,7 +545,6 @@ export const OpencodeDir: Plugin = async ({ client }) => {
                 } catch {}
               }
               if (dirs.length) {
-                // Remove primary from list (already shown as Working directory)
                 const primary = override?.newDir ?? info?.directory;
                 const extra = dirs.filter((d) => d !== primary);
                 if (extra.length) {

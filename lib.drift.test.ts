@@ -15,12 +15,10 @@ describe("drift: core schema", () => {
       console.warn("drift check skipped: set OPENCODE_CORE_REPO to the opencode checkout")
       return
     }
-    // our schema
     const db = new Database(":memory:")
     createSchema(db)
     const ours = db.query("SELECT sql FROM sqlite_master WHERE type='table' AND name='session'").get() as { sql: string } | null
     db.close()
-    // bare minimum: core must have same tables we use (session, permission, project, message)
     expect(coreSchema).toContain("session")
     expect(coreSchema).toContain("permission")
     expect(ours!.sql).toContain("session")

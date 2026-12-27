@@ -75,17 +75,28 @@ function deriveKey(pass: string): Buffer {
   return createHash("sha256").update(pass).digest()
 }
 
-function encryptDir(dir: string, pass: string, out: string) {
-  const key = deriveKey(pass)
-  const iv = randomBytes(12)
-  const cipher = createCipheriv("aes-256-gcm", key, iv)
-  // tar-like: concat files as JSON
+function readFlatDirectoryFilesAsJson(dir: string): string {
   const files: Record<string, string> = {}
   for (const f of readdirSync(dir)) {
     const p = join(dir, f)
     if (statSync(p).isFile()) files[f] = readFileSync(p, "utf-8")
   }
-  const plain = JSON.stringify(files)
+  return JSON.stringify(files)
+}
+
+function writeFlatDirectoryFilesFromJson(outDir: string, plain: string) {
+  const files = JSON.parse(plain) as Record<string, string>
+  mkdirSync(outDir, { recursive: true })
+  for (const [name, content] of Object.entries(files)) {
+    writeFileSync(join(outDir, name), content)
+  }
+}
+
+function encryptDir(dir: string, pass: string, out: string) {
+  const key = deriveKey(pass)
+  const iv = randomBytes(12)
+  const cipher = createCipheriv("aes-256-gcm", key, iv)
+  const plain = readFlatDirectoryFilesAsJson(dir)
   const enc = Buffer.concat([cipher.update(plain, "utf-8"), cipher.final()])
   const tag = cipher.getAuthTag()
   writeFileSync(out, Buffer.concat([iv, tag, enc]))
@@ -100,11 +111,7 @@ function decryptDir(encFile: string, pass: string, outDir: string) {
   const decipher = createDecipheriv("aes-256-gcm", key, iv)
   decipher.setAuthTag(tag)
   const plain = Buffer.concat([decipher.update(enc), decipher.final()]).toString("utf-8")
-  const files = JSON.parse(plain) as Record<string, string>
-  mkdirSync(outDir, { recursive: true })
-  for (const [name, content] of Object.entries(files)) {
-    writeFileSync(join(outDir, name), content)
-  }
+  writeFlatDirectoryFilesFromJson(outDir, plain)
 }
 
 export function vaultInit(dir: string, pass: string): { ok: boolean; error?: string } {

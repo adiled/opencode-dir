@@ -11,7 +11,6 @@ describe("plugin config", () => {
     const fakeClient = {
       tui: { showToast: () => ({ catch: () => {} }) },
     }
-    // Mock fs-dependent parts: initPluginGuard and state dir
     const plugin = await OpencodeDir({ client: fakeClient } as unknown as Parameters<typeof OpencodeDir>[0])
     const input = { command: {} as Record<string, { template: string; description: string }> }
     await plugin.config!(input)

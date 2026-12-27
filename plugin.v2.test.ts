@@ -15,8 +15,6 @@ describe("V1/V2 dual plugin shape", () => {
     expect(def.id).toBe("opencode-dir")
     expect(typeof def.tui).toBe("function")
     expect(typeof def.setup).toBe("function")
-    // The `effect` hook would drag the 46 MB `effect` package into every
-    // consumer's install; the host falls back to `setup` when it is absent.
     expect(def.effect).toBeUndefined()
   })
 

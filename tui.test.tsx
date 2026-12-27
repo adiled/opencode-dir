@@ -4,7 +4,6 @@
 
 import { describe, it, expect } from "vitest"
 import { tui } from "./tui"
-// Use opencode's own TUI mock as source of truth (copied from packages/tui/test/fixture/tui-plugin.ts)
 import { RGBA } from "@opentui/core"
 function createTuiPluginApi(opts: Record<string, unknown> = {}) {
   const values = new Map<string, unknown>()
@@ -102,7 +101,6 @@ describe("tui", () => {
   it("View renders exact opencode footer style via testRender (bun only)", async () => {
     let testRender: unknown
     try { ({ testRender } = await import("@opentui/solid")) } catch { return }
-    // Skip if native FFI not available (vitest Node)
     try {
       const { View } = await import("./tui")
       const mockApi = createTuiPluginApi({

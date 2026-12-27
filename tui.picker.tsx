@@ -8,19 +8,6 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-/**
- * Directory picker for directory commands (/cd, /mv, /add-dir).
- *
- * - Typing `/cd <space>` (or any dir command + trailing space) opens the
- *   picker automatically; pressing tab mid-path (/cd Doc<tab>) works too.
- * - The partial opens the picker at its deepest existing directory
- *   ("/cd /Users/adil/op" -> browses /Users/adil; missing "Doc" -> cwd).
- * - Picked paths are written back to the prompt, relative when under the
- *   cwd, absolute otherwise. No recommendations.
- *
- * Logs through api.client.app.log (same /log stream as index.ts).
- */
-
 const CMD_RE = /^\/(cd|mv|add-dir)(?:\s+(.*))?\s*$/;
 const TARGET_CMDS = ["cd", "mv", "add-dir"];
 
@@ -41,8 +28,7 @@ function truncate(input: string, max = 120): string {
   return input.length > max ? `${input.slice(0, max)}…` : input;
 }
 
-/** Wrap a host ref-bind so the plugin captures the prompt instance too. */
-function forwardRef(api: TuiPluginApi, bind?: (r: TuiPromptRef | undefined) => void) {
+function capturePromptRef(api: TuiPluginApi, bind?: (r: TuiPromptRef | undefined) => void) {
   return (r: TuiPromptRef | undefined) => {
     if (r) promptRef = r;
     bind?.(r);
@@ -67,12 +53,7 @@ function sessionDir(api: TuiPluginApi): string {
   return process.cwd();
 }
 
-/**
- * Deepest existing directory along a partial path — the browse root.
- * e.g. "/Users/adil/op" (op missing) -> /Users/adil; "Docum" (missing) ->
- * cwd; an existing path -> itself; "" -> cwd.
- */
-function resolveStart(cwd: string, partial: string): string {
+function deepestExistingDirectory(cwd: string, partial: string): string {
   const p = partial.trim();
   try {
     if (p === "") return cwd;
@@ -97,8 +78,7 @@ function resolveStart(cwd: string, partial: string): string {
   }
 }
 
-/** Relative form when under cwd, else absolute. */
-function displayPath(cwd: string, resolved: string): string {
+function displayPathForPrompt(cwd: string, resolved: string): string {
   const rel = path.relative(cwd, resolved);
   if (rel === "") return ".";
   if (!rel.startsWith(".." + path.sep) && rel !== "..") return rel;
@@ -171,7 +151,7 @@ function openPicker(api: TuiPluginApi): void {
       pickLog(api, "openPicker: gate FAILED — input not a directory command", {
         input: truncate(input),
       });
-      return; // no-op outside directory commands
+      return;
     }
     const cmd = m[1] as string;
     const partial = m[2] ?? "";
@@ -191,7 +171,7 @@ function openPicker(api: TuiPluginApi): void {
 
 function browse(api: TuiPluginApi, cmd: string, partial: string): void {
   const cwd = sessionDir(api);
-  let current = resolveStart(cwd, partial);
+  let current = deepestExistingDirectory(cwd, partial);
   pickLog(api, "browse start", {
     cmd,
     partial,
@@ -202,6 +182,18 @@ function browse(api: TuiPluginApi, cmd: string, partial: string): void {
 
   function render(): void {
     const dirs = childDirs(current);
+
+    function reassertPromptInputAfterDialogClose(input: string): void {
+      setTimeout(() => {
+        const r2 = promptRef;
+        if (r2?.current && r2.current.input !== input) {
+          try {
+            r2.set({ ...r2.current, input });
+            pickLog(api, "browse: pick re-asserted", { final: r2.current.input });
+          } catch {}
+        }
+      }, 50);
+    }
 
     function pick(rel: string): void {
       const ref = promptRef;
@@ -215,26 +207,16 @@ function browse(api: TuiPluginApi, cmd: string, partial: string): void {
       }
       api.ui.dialog.clear();
       pickLog(api, "browse: picked", { rel, written: input });
-      // Focus reclaim after the dialog closes may reset the buffer from the
-      // store — re-assert the value on the next tick if it got stomped.
-      setTimeout(() => {
-        const r2 = promptRef;
-        if (r2?.current && r2.current.input !== input) {
-          try {
-            r2.set({ ...r2.current, input });
-            pickLog(api, "browse: pick re-asserted", { final: r2.current.input });
-          } catch {}
-        }
-      }, 50);
+      reassertPromptInputAfterDialogClose(input);
     }
 
     const options = [
       {
         title: "[use this directory]",
-        description: displayPath(cwd, current),
+        description: displayPathForPrompt(cwd, current),
         value: { kind: "pick" } as Opt,
         onSelect: () => {
-          pick(displayPath(cwd, current));
+          pick(displayPathForPrompt(cwd, current));
         },
       },
       ...(isRoot(current)
@@ -262,7 +244,7 @@ function browse(api: TuiPluginApi, cmd: string, partial: string): void {
 
     api.ui.dialog.replace(() => (
       <api.ui.DialogSelect
-        title={`Pick directory: ${displayPath(cwd, current)}`}
+        title={`Pick directory: ${displayPathForPrompt(cwd, current)}`}
         options={options}
         placeholder="type to filter"
       />
@@ -283,7 +265,7 @@ export function pickerView(api: TuiPluginApi): void {
               visible={props.visible}
               disabled={props.disabled}
               onSubmit={props.on_submit}
-              ref={forwardRef(api, props.ref)}
+              ref={capturePromptRef(api, props.ref)}
               right={
                 <api.ui.Slot
                   name="session_prompt_right"
@@ -294,7 +276,7 @@ export function pickerView(api: TuiPluginApi): void {
           );
         },
         home_prompt: (_ctx, props) => {
-          return <api.ui.Prompt ref={forwardRef(api, props.ref)} />;
+          return <api.ui.Prompt ref={capturePromptRef(api, props.ref)} />;
         },
       },
     });
@@ -320,12 +302,9 @@ export function pickerView(api: TuiPluginApi): void {
         },
       ],
     });
-    // 1.18.32 resolves binding `cmd` through the *command palette*
-    // registry (legacy `api.command`), not the layer-local command list —
-    // so mirror the command into the palette path with a matching name.
-    const legacy = api.command;
-    if (legacy) {
-      legacy.register(() => [
+    const commandPaletteRegistry = api.command;
+    if (commandPaletteRegistry) {
+      commandPaletteRegistry.register(() => [
         {
           title: "Pick directory",
           value: "opencode-dir.pick-dir",
@@ -336,36 +315,31 @@ export function pickerView(api: TuiPluginApi): void {
       ]);
     }
 
-    // Space-trigger: the natural `/cd <space>` flow. Poll the prompt input
-    // (the ref is not observable) — when the text becomes a directory command
-    // with a trailing space, open the picker. No keys are stolen, so typing
-    // and cursor position stay untouched; openPicker still gates everything.
-    let lastSeen = "";
-    let lastFired = "";
-    const watcher = setInterval(() => {
+    let lastSeenPromptInput = "";
+    let lastSpaceTriggeredInput = "";
+    const stopWatchingForSpaceTriggeredDirectoryCommand = setInterval(() => {
       try {
         const r = promptRef;
         const input = r?.current?.input ?? "";
-        if (input === lastSeen) return;
-        const prev = lastSeen;
-        lastSeen = input;
+        if (input === lastSeenPromptInput) return;
+        const previousPromptInput = lastSeenPromptInput;
+        lastSeenPromptInput = input;
         if (!/^\/(cd|mv|add-dir)\b.*\s+$/.test(input)) return;
-        if (input === lastFired) return;
+        if (input === lastSpaceTriggeredInput) return;
         if (!r?.current || !r.focused) return;
-        // Only the typing flow triggers the picker: exactly one trailing
-        // space was appended. Backspace towards a previous space (e.g. Esc
-        // then back from "/cd  " to "/cd ") must NOT re-open the dialog.
-        if (input.length !== prev.length + 1 || !input.endsWith(" ")) return;
-        lastFired = input;
+        const wasSingleTrailingSpaceTyped =
+          input.length === previousPromptInput.length + 1 && input.endsWith(" ");
+        if (!wasSingleTrailingSpaceTyped) return;
+        lastSpaceTriggeredInput = input;
         openPicker(api);
       } catch {}
     }, 150);
-    api.lifecycle.onDispose(() => clearInterval(watcher));
+    api.lifecycle.onDispose(() => clearInterval(stopWatchingForSpaceTriggeredDirectoryCommand));
 
     pickLog(api, "pickerView installed", {
       triggers: "space-after-command, tab",
       commands: TARGET_CMDS,
-      paletteMirrored: Boolean(legacy),
+      paletteMirrored: Boolean(commandPaletteRegistry),
     });
   } catch (e) {
     pickLog(api, "pickerView ERROR", { error: String(e).slice(0, 200) });

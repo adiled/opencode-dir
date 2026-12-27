@@ -24,7 +24,6 @@ describe("protocol driftCheck", () => {
   it("detects missing permission table", () => {
     const db = new Database(":memory:")
     createSchema(db)
-    // no permission table
     const r = AddDirProtocol.driftCheck(db)
     expect(r.ok).toBe(false)
     expect(r.missing.join(",")).toContain("permission")

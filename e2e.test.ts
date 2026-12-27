@@ -1,18 +1,3 @@
-/**
- * End-to-end tests for opencode-dir plugin commands.
- *
- * These tests launch a real opencode server (headless) with a sandboxed data
- * directory. The server runs drizzle migrations to create the real schema —
- * so we test against opencode's actual database, not a hand-written copy.
- *
- * Flow:
- * 1. Start `opencode serve --pure` with isolated XDG dirs
- * 2. Wait for the server to be ready (poll /session)
- * 3. Create sessions via the HTTP API
- * 4. Run plugin commands (execMove, execAddDir) against the real DB
- * 5. Verify results via both direct DB reads and HTTP API
- * 6. Kill server, clean up sandbox
- */
 import { describe, it, expect, beforeAll, afterAll } from "vitest"
 
 import { Database } from "./db"
@@ -32,7 +17,10 @@ import {
   rewriteMessages,
 } from "./lib"
 
-// ── Sandbox ─────────────────────────────────────────────────────────────────
+const OPENCODE_BIN = process.env.OPENCODE_BIN || join(process.env.HOME ?? "", ".opencode/bin/opencode")
+const OPENCODE_CMD = existsSync(OPENCODE_BIN) ? OPENCODE_BIN : "opencode"
+const hasOpencodeBinary = !spawnSync(OPENCODE_CMD, ["--version"], { stdio: "ignore" }).error
+const describeE2E = hasOpencodeBinary ? describe : describe.skip
 
 const SANDBOX = realpathSync(mkdtempSync(join(tmpdir(), "ocd-e2e-")))
 const DATA_DIR = join(SANDBOX, "data")
@@ -58,17 +46,22 @@ type ServerProcess = {
 }
 
 let serverProc: ServerProcess | null = null
-let fakeProvider: FakeProvider | null = null
+let fakeProvider: SlowStreamingFakeProvider | null = null
 let dbPath: string
+let serverOutput = ""
 
-function makeGitRepo(name: string): string {
-  const dir = join(SANDBOX, name)
-  mkdirSync(dir, { recursive: true })
+function initGitRepoAt(dir: string): void {
   execSync("git init && git config commit.gpgsign false && git commit --allow-empty -m init", {
     cwd: dir,
     stdio: "ignore",
     env: GIT_ENV,
   })
+}
+
+function makeGitRepo(name: string): string {
+  const dir = join(SANDBOX, name)
+  mkdirSync(dir, { recursive: true })
+  initGitRepoAt(dir)
   return dir
 }
 
@@ -94,7 +87,6 @@ async function waitForServer(url: string, timeoutMs = 30000): Promise<void> {
   throw new Error(`Server did not become ready within ${timeoutMs}ms`)
 }
 
-/** Check that a port is free by trying to listen on it briefly. */
 async function assertPortFree(port: number): Promise<void> {
   const net = await import("net")
   return new Promise((resolve, reject) => {
@@ -108,8 +100,7 @@ async function assertPortFree(port: number): Promise<void> {
   })
 }
 
-/** Kill the server process with SIGTERM, escalating to SIGKILL after 3s. */
-function killServer(): Promise<void> {
+function killServerWithSigkillEscalation(): Promise<void> {
   return new Promise((resolve) => {
     if (!serverProc) return resolve()
     const proc = serverProc
@@ -125,15 +116,15 @@ function killServer(): Promise<void> {
     proc.on("exit", done)
     proc.on("error", done)
 
-    // Try graceful SIGTERM first
-    proc.kill("SIGTERM")
+    const escalateToSigkillAfter3s = () => {
+      setTimeout(() => {
+        try { proc.kill("SIGKILL") } catch {}
+        setTimeout(done, 1000)
+      }, 3000)
+    }
 
-    // Escalate to SIGKILL after 3 seconds
-    setTimeout(() => {
-      try { proc.kill("SIGKILL") } catch {}
-      // Give SIGKILL 1s to take effect, then resolve anyway
-      setTimeout(done, 1000)
-    }, 3000)
+    proc.kill("SIGTERM")
+    escalateToSigkillAfter3s()
   })
 }
 
@@ -154,8 +145,7 @@ async function apiGetSession(id: string): Promise<{ id: string; directory: strin
   return res.json()
 }
 
-async function apiSendMessage(sessionId: string, message: string): Promise<void> {
-  // async prompt — the fake provider starts an in-flight turn we can test against
+async function apiStartInFlightTurn(sessionId: string, message: string): Promise<void> {
   await fetch(`${SERVER_URL}/session/${sessionId}/prompt_async`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -223,12 +213,9 @@ function readSession(sessionId: string) {
   return { session, currentDir, permissions }
 }
 
-// ── Fake OpenAI-compatible provider ─────────────────────────────────────────
-// Streams a slow deterministic reply so tests have a real in-flight turn to
-// run commands against. opencode reaches it via a config declared provider
-// (bundled @ai-sdk/openai-compatible, fully offline).
+const OFFLINE_OPENAI_COMPATIBLE_PROVIDER = "@ai-sdk/openai-compatible"
 
-class FakeProvider {
+class SlowStreamingFakeProvider {
   private server: Server
   private readonly delayMs = 400
   port = 0
@@ -243,9 +230,9 @@ class FakeProvider {
       }
       if (req.method === "POST" && (url.pathname === "/v1/chat/completions" || url.pathname === "/v1/responses")) {
         collect((body) => {
-          let title = false
-          try { title = (JSON.parse(body).messages?.[0]?.content ?? "").startsWith("Generate a title") } catch {}
-          this.emitChat(res, title ? 0 : 26)
+          let isTitleGenerationRequest = false
+          try { isTitleGenerationRequest = (JSON.parse(body).messages?.[0]?.content ?? "").startsWith("Generate a title") } catch {}
+          this.emitSlowDeterministicChat(res, isTitleGenerationRequest ? 0 : 26)
         })
         return
       }
@@ -270,7 +257,7 @@ class FakeProvider {
     await new Promise<void>((resolve) => this.server.close(() => resolve()))
   }
 
-  private emitChat(res: ServerResponse, tokens: number) {
+  private emitSlowDeterministicChat(res: ServerResponse, tokens: number) {
     res.writeHead(200, {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache",
@@ -300,36 +287,25 @@ class FakeProvider {
   }
 }
 
-let serverOutput = ""
-
-// ── Server lifecycle ────────────────────────────────────────────────────────
-
-beforeAll(async () => {
-  process.env.OPENCODE_DIR_TEST = "1"
-  // Ensure port is free before starting (prevents collisions from zombie servers)
-  await assertPortFree(PORT)
-
-  // Create sandbox dirs
+function createSandboxDirectories(): void {
   mkdirSync(DATA_DIR, { recursive: true })
   mkdirSync(join(CONFIG_DIR, "opencode"), { recursive: true })
   mkdirSync(PROJECT_DIR, { recursive: true })
+}
 
-  // Fake provider must be up before config is written (config needs its port)
-  fakeProvider = new FakeProvider()
-  await fakeProvider.start()
-  const provProbe = await fetch(`http://127.0.0.1:${fakeProvider.port}/v1/models`)
-  if (!provProbe.ok) throw new Error(`fake provider not reachable: ${provProbe.status} ${await provProbe.text()}`)
+function assertMockProviderReachable(port: number): Promise<Response> {
+  return fetch(`http://127.0.0.1:${port}/v1/models`)
+}
 
-  // Sandbox config: fake provider + opencode-dir plugin, so command hooks run
-  // against a real live server. Provider api = baseURL known to openai-compatible.
+function writeSandboxConfigWithFakeProviderAndPlugin(providerPort: number): void {
   writeFileSync(
     join(CONFIG_DIR, "opencode", "opencode.json"),
     JSON.stringify({
       provider: {
         mock: {
-          npm: "@ai-sdk/openai-compatible",
+          npm: OFFLINE_OPENAI_COMPATIBLE_PROVIDER,
           name: "Mock",
-          api: `http://127.0.0.1:${fakeProvider.port}/v1`,
+          api: `http://127.0.0.1:${providerPort}/v1`,
           options: { apiKey: "test-key" },
           models: { "mock-model": { name: "Mock Model" } },
         },
@@ -338,18 +314,17 @@ beforeAll(async () => {
       plugin: [process.cwd()],
     }),
   )
+}
 
-  // Initialize PROJECT_DIR as a git repo (server needs a valid project dir)
-  execSync("git init && git config commit.gpgsign false && git commit --allow-empty -m init", {
-    cwd: PROJECT_DIR,
-    stdio: "ignore",
-    env: GIT_ENV,
-  })
+function captureServerOutput(proc: ServerProcess): void {
+  serverOutput = ""
+  proc.stdout?.on("data", (d: Buffer) => { serverOutput += d.toString() })
+  proc.stderr?.on("data", (d: Buffer) => { serverOutput += d.toString() })
+  proc.on("error", (err: Error) => { console.error("server spawn error:", err) })
+}
 
-  // Launch server — use built opencode binary, not bun filter. No --pure so the
-  // plugin configured above actually loads.
-  const cmd = OPENCODE_CMD
-  serverProc = spawn(cmd, ["serve", "--port", String(PORT)], {
+function spawnOpencodeServeLoadingConfiguredPlugin(): ServerProcess {
+  const proc = spawn(OPENCODE_CMD, ["serve", "--port", String(PORT)], {
     cwd: PROJECT_DIR,
     env: {
       ...process.env,
@@ -360,12 +335,50 @@ beforeAll(async () => {
     },
     stdio: ["ignore", "pipe", "pipe"],
   })
+  captureServerOutput(proc)
+  return proc
+}
 
-  // Capture output for debugging
-  serverOutput = ""
-  serverProc.stdout?.on("data", (d: Buffer) => { serverOutput += d.toString() })
-  serverProc.stderr?.on("data", (d: Buffer) => { serverOutput += d.toString() })
-  serverProc.on("error", (err: Error) => { console.error("server spawn error:", err) })
+function findServerDatabasePath(): string {
+  const localDb = join(DATA_DIR, "opencode", "opencode-local.db")
+  const defaultDb = join(DATA_DIR, "opencode", "opencode.db")
+  if (existsSync(localDb)) return localDb
+  if (existsSync(defaultDb)) return defaultDb
+  throw new Error(`No DB found in ${DATA_DIR}/opencode after server start`)
+}
+
+function pointPluginAtServerDatabase(path: string): void {
+  process.env.OPENCODE_DB = path
+}
+
+function installCrashProofCleanupHandlers(): void {
+  const cleanup = () => { killServerWithSigkillEscalation().catch(() => {}) }
+  process.on("exit", cleanup)
+  process.on("SIGINT", () => { cleanup(); process.exit(130) })
+  process.on("SIGTERM", () => { cleanup(); process.exit(143) })
+  process.on("uncaughtException", (err) => { console.error(err); cleanup(); process.exit(1) })
+}
+
+function waitForPortRelease(): Promise<void> {
+  return new Promise((r) => setTimeout(r, 500))
+}
+
+beforeAll(async () => {
+  process.env.OPENCODE_DIR_TEST = "1"
+  await assertPortFree(PORT)
+
+  createSandboxDirectories()
+
+  fakeProvider = new SlowStreamingFakeProvider()
+  await fakeProvider.start()
+  const provProbe = await assertMockProviderReachable(fakeProvider.port)
+  if (!provProbe.ok) throw new Error(`fake provider not reachable: ${provProbe.status} ${await provProbe.text()}`)
+
+  writeSandboxConfigWithFakeProviderAndPlugin(fakeProvider.port)
+
+  initGitRepoAt(PROJECT_DIR)
+
+  serverProc = spawnOpencodeServeLoadingConfiguredPlugin()
 
   try {
     await waitForServer(SERVER_URL)
@@ -374,44 +387,20 @@ beforeAll(async () => {
     throw e
   }
 
-  // Determine DB path — server uses "local" channel when run from source
-  const localDb = join(DATA_DIR, "opencode", "opencode-local.db")
-  const defaultDb = join(DATA_DIR, "opencode", "opencode.db")
-  if (existsSync(localDb)) {
-    dbPath = localDb
-  } else if (existsSync(defaultDb)) {
-    dbPath = defaultDb
-  } else {
-    throw new Error(`No DB found in ${DATA_DIR}/opencode after server start`)
-  }
-
-  // Point our plugin's getDbPath() at the real server DB
-  process.env.OPENCODE_DB = dbPath
+  dbPath = findServerDatabasePath()
+  pointPluginAtServerDatabase(dbPath)
 }, 120000)
 
-// ── Crash-proof cleanup: kill server on ANY exit ─────────────────────────────
-const cleanup = () => { killServer().catch(() => {}) }
-process.on("exit", cleanup)
-process.on("SIGINT", () => { cleanup(); process.exit(130) })
-process.on("SIGTERM", () => { cleanup(); process.exit(143) })
-process.on("uncaughtException", (err) => { console.error(err); cleanup(); process.exit(1) })
+installCrashProofCleanupHandlers()
 
 afterAll(async () => {
-  await killServer()
+  await killServerWithSigkillEscalation()
   if (fakeProvider) await fakeProvider.close().catch(() => {})
   fakeProvider = null
   delete process.env.OPENCODE_DB
-  // Give the OS a moment to release the port before sandbox removal
-  await new Promise((r) => setTimeout(r, 500))
+  await waitForPortRelease()
   try { rmSync(SANDBOX, { recursive: true, force: true }) } catch {}
 })
-
-// ── Tests ───────────────────────────────────────────────────────────────────
-
-const OPENCODE_BIN = process.env.OPENCODE_BIN || join(process.env.HOME ?? "", ".opencode/bin/opencode")
-const OPENCODE_CMD = existsSync(OPENCODE_BIN) ? OPENCODE_BIN : "opencode"
-const hasOpencodeBinary = !spawnSync(OPENCODE_CMD, ["--version"], { stdio: "ignore" }).error
-const describeE2E = hasOpencodeBinary ? describe : describe.skip
 
 describeE2E("e2e: server schema validation", () => {
   it("server created a real migrated database", () => {
@@ -440,7 +429,6 @@ describeE2E("e2e: /cd command against real server DB", () => {
 
   beforeAll(async () => {
     sessionId = await apiCreateSession()
-    // Verify session was created via API
     const session = await apiGetSession(sessionId)
     expect(session.id).toBe(sessionId)
   })
@@ -486,7 +474,6 @@ describeE2E("e2e: /mv command against real server DB", () => {
 
   it("moves session and updates DB", () => {
     const result = execMove(sessionId, repoTarget, true)
-    // May or may not have messages to rewrite — session is fresh
     expect(result.result).toMatch(/Session (moved|directory changed)/)
     expect(result.newDir).toBe(repoTarget)
   })
@@ -512,9 +499,8 @@ describeE2E("e2e: /add-dir command against real server DB", () => {
     expect(result.result).toContain(extraDir)
   })
 
-  it("session directory unchanged", () => {
+  it("keeps the original project directory when granting an extra directory", () => {
     const { session } = readSession(sessionId)
-    // Session still points to original project dir
     expect(session!.directory).not.toBe(extraDir)
   })
 
@@ -652,11 +638,20 @@ describeE2E("e2e: cross-command flow against real server DB", () => {
     expect(session.directory).toBe(repoMv)
   })
 })
-// ── Mid-turn scenarios ──────────────────────────────────────────────────────
-// Everything above runs commands against idle sessions. The issue-#28 class of
-// bugs surfaced only when a command landed while a turn was generating, so
-// these tests drive real streaming turns (via the fake provider) and issue the
-// plugin's functions/commands mid-flight.
+
+async function startStreamingTurnAndWaitUntilGenerating(
+  sessionId: string,
+  db: Database,
+  prompt: string,
+): Promise<void> {
+  await apiStartInFlightTurn(sessionId, prompt)
+  await waitUntil("turn to start generating", () => isGenerating(db, sessionId), 25000)
+}
+
+function closeDbAndAbortTurn(db: Database, sessionId: string) {
+  db.close()
+  return apiAbort(sessionId).catch(() => {})
+}
 
 describeE2E("e2e: mid-turn execMove refuses while generating", () => {
   let sessionId: string
@@ -666,14 +661,10 @@ describeE2E("e2e: mid-turn execMove refuses while generating", () => {
   beforeAll(async () => {
     sessionId = await apiCreateSession()
     db = openDb()
-    await apiSendMessage(sessionId, "Write a long story and keep going until I say stop.")
-    await waitUntil("turn to start generating", () => isGenerating(db, sessionId), 25000)
+    await startStreamingTurnAndWaitUntilGenerating(sessionId, db, "Write a long story and keep going until I say stop.")
   }, 90000)
 
-  afterAll(() => {
-    db.close()
-    return apiAbort(sessionId).catch(() => {})
-  })
+  afterAll(() => closeDbAndAbortTurn(db, sessionId))
 
   it("refuses to move while an assistant turn is streaming", () => {
     const result = execMove(sessionId, target, true)
@@ -688,14 +679,10 @@ describeE2E("e2e: mid-turn rewriteMessages skips the streaming row", () => {
   beforeAll(async () => {
     sessionId = await apiCreateSession()
     db = openDb()
-    await apiSendMessage(sessionId, "Keep narrating for a while, do not stop.")
-    await waitUntil("turn to start generating", () => isGenerating(db, sessionId), 25000)
+    await startStreamingTurnAndWaitUntilGenerating(sessionId, db, "Keep narrating for a while, do not stop.")
   }, 90000)
 
-  afterAll(() => {
-    db.close()
-    return apiAbort(sessionId).catch(() => {})
-  })
+  afterAll(() => closeDbAndAbortTurn(db, sessionId))
 
   it("leaves the live assistant row untouched and reports it skipped", () => {
     const live = assistantRows(db, sessionId).find(
@@ -726,14 +713,10 @@ describeE2E("e2e: /mv; command hook cancels the live turn and lands the move", (
   beforeAll(async () => {
     sessionId = await apiCreateSession()
     db = openDb()
-    await apiSendMessage(sessionId, "Do not stop writing until told otherwise.")
-    await waitUntil("turn to start generating", () => isGenerating(db, sessionId), 25000)
+    await startStreamingTurnAndWaitUntilGenerating(sessionId, db, "Do not stop writing until told otherwise.")
   }, 90000)
 
-  afterAll(() => {
-    db.close()
-    return apiAbort(sessionId).catch(() => {})
-  })
+  afterAll(() => closeDbAndAbortTurn(db, sessionId))
 
   it("aborts the turn, settles, moves the session, and keeps history consistent", async () => {
     const res = await apiCommand(sessionId, "mv", target)
@@ -767,14 +750,10 @@ describeE2E("e2e: /cd; command hook cancels the live turn and lands without rewr
   beforeAll(async () => {
     sessionId = await apiCreateSession()
     db = openDb()
-    await apiSendMessage(sessionId, "Keep going, do not stop.")
-    await waitUntil("turn to start generating", () => isGenerating(db, sessionId), 25000)
+    await startStreamingTurnAndWaitUntilGenerating(sessionId, db, "Keep going, do not stop.")
   }, 90000)
 
-  afterAll(() => {
-    db.close()
-    return apiAbort(sessionId).catch(() => {})
-  })
+  afterAll(() => closeDbAndAbortTurn(db, sessionId))
 
   it("aborts, settles, and changes directory while message history keeps its paths", async () => {
     const res = await apiCommand(sessionId, "cd", target)
@@ -805,14 +784,10 @@ describeE2E("e2e: /add-dir; command hook cancels the live turn and grants access
   beforeAll(async () => {
     sessionId = await apiCreateSession()
     db = openDb()
-    await apiSendMessage(sessionId, "Do not stop until I say so.")
-    await waitUntil("turn to start generating", () => isGenerating(db, sessionId), 25000)
+    await startStreamingTurnAndWaitUntilGenerating(sessionId, db, "Do not stop until I say so.")
   }, 90000)
 
-  afterAll(() => {
-    db.close()
-    return apiAbort(sessionId).catch(() => {})
-  })
+  afterAll(() => closeDbAndAbortTurn(db, sessionId))
 
   it("aborts, settles, grants the permission, and leaves the directory alone", async () => {
     const res = await apiCommand(sessionId, "add-dir", target)
