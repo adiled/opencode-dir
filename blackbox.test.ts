@@ -136,7 +136,7 @@ function kill(proc: KillableProcess | null): Promise<void> {
   return new Promise((resolve) => {
     if (!proc) return resolve()
     let settled = false
-    const done = () => {
+    const done = (): void => {
       if (settled) return
       settled = true
       resolve()
@@ -167,7 +167,7 @@ function spawnServer(
   let buffer = ""
   const proc = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] })
   spawned.add(proc)
-  const capture = (d: Buffer) => {
+  const capture = (d: Buffer): void => {
     buffer += d.toString()
     for (const line of buffer.split("\n")) if (line.trim()) onLine(line)
     buffer = buffer.slice(buffer.lastIndexOf("\n") + 1)
@@ -175,7 +175,7 @@ function spawnServer(
   proc.stdout?.on("data", capture)
   proc.stderr?.on("data", capture)
   proc.on("exit", () => spawned.delete(proc))
-  return { proc, output: () => buffer }
+  return { proc, output: (): string => buffer }
 }
 
 function killAllSync(): void {
@@ -248,14 +248,14 @@ class FakeProvider {
     await new Promise<void>((resolve) => this.server.close(() => resolve()))
   }
 
-  private emitChat(res: ServerResponse, tokens: number) {
+  private emitChat(res: ServerResponse, tokens: number): void {
     res.writeHead(200, {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache",
       Connection: "keep-alive",
     })
     const created = Math.floor(Date.now() / 1000)
-    const chunk = (content: string, finish: string | null) => ({
+    const chunk = (content: string, finish: string | null): { id: string; object: string; created: number; model: string; choices: { index: number; delta: { role: string; content: string; }; finish_reason: string | null; }[]; } => ({
       id: "chatcmpl-fake",
       object: "chat.completion.chunk",
       created,
@@ -263,7 +263,7 @@ class FakeProvider {
       choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: finish }],
     })
     let i = 0
-    const send = () => {
+    const send = (): void => {
       if (i >= tokens) {
         res.write(`data: ${JSON.stringify(chunk("", "stop"))}\n\n`)
         res.write("data: [DONE]\n\n")
@@ -314,7 +314,7 @@ function v1Runtime(binary: string): Runtime {
     id: "v1",
     binary,
     table: "session",
-    start: async (box) => {
+    start: async (box): Promise<{ create: () => Promise<string>; run: (sessionID: string, name: string, args: string) => Promise<void>; apiDirectory: (sessionID: string) => Promise<string>; apiPermissions: (sessionID: string) => Promise<Rule[]>; dbDirectory: (sessionID: string) => Promise<string>; dbPermissions: RuleReader; output: () => string; stop: () => Promise<void>; }> => {
       const port = 31000 + Math.floor(Math.random() * 20000)
       await assertPortFree(port)
       const url = `http://127.0.0.1:${port}`
@@ -351,7 +351,7 @@ function v1Runtime(binary: string): Runtime {
       const v1db = dbPath
       log(`v1 db: ${v1db}`)
       process.env.OPENCODE_DB = v1db
-      const readRules: RuleReader = (sessionID) => {
+      const readRules: RuleReader = (sessionID): Rule[] => {
         const db = openDb(v1db)
         const rules = getSessionPermissions(db, sessionID) as Rule[]
         db.close()
@@ -372,7 +372,7 @@ function v1Runtime(binary: string): Runtime {
         return raw as Rule[]
       }
       return {
-        create: async () => {
+        create: async (): Promise<string> => {
           log("v1 create: POST /session ...")
           const res = await fetch(`${url}/session`, {
             method: "POST",
@@ -385,7 +385,7 @@ function v1Runtime(binary: string): Runtime {
           const data = JSON.parse(raw) as { id: string }
           return data.id
         },
-        run: async (sessionID, name, args) => {
+        run: async (sessionID, name, args): Promise<void> => {
           const res = await fetch(`${url}/session/${sessionID}/command`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -394,13 +394,13 @@ function v1Runtime(binary: string): Runtime {
           const body = await res.text()
           log(`CMD ${name} -> ${res.status} ${body.slice(0, 200)}`)
         },
-        apiDirectory: async (sessionID) => {
+        apiDirectory: async (sessionID): Promise<string> => {
           const res = await fetch(`${url}/session/${sessionID}`)
           const data = (await res.json()) as { directory: string }
           return rawDir(data.directory)
         },
         apiPermissions: apiRules,
-        dbDirectory: async (sessionID) => {
+        dbDirectory: async (sessionID): Promise<string> => {
           const db = openDb(v1db)
           const row = db.query(`SELECT directory FROM session WHERE id = ?`).get(sessionID) as
             | { directory: string }
@@ -410,7 +410,7 @@ function v1Runtime(binary: string): Runtime {
         },
         dbPermissions: readRules,
         output,
-        stop: async () => {
+        stop: async (): Promise<void> => {
           await kill(proc)
           delete process.env.OPENCODE_DB
         },
@@ -424,7 +424,7 @@ function v2Runtime(binary: string): Runtime {
     id: "v2",
     binary,
     table: "session_v2",
-    start: async (box) => {
+    start: async (box): Promise<Session> => {
       const port = 31000 + Math.floor(Math.random() * 20000)
       await assertPortFree(port)
       const url = `http://127.0.0.1:${port}`
@@ -455,7 +455,7 @@ function v2Runtime(binary: string): Runtime {
       })
       const dbPath = join(box.data, "opencode", "opencode.db")
       await waitUntil("v2 db", () => existsSync(dbPath))
-      const readCol: RuleReader = (sessionID) => {
+      const readCol: RuleReader = (sessionID): Rule[] => {
         const db = openDb(dbPath)
         const row = db.query(`SELECT permission FROM session_v2 WHERE id = ?`).get(sessionID) as
           | { permission: string | null }
@@ -468,7 +468,7 @@ function v2Runtime(binary: string): Runtime {
           return []
         }
       }
-      const readDir = async (sessionID: string) => {
+      const readDir = async (sessionID: string): Promise<string> => {
         const db = openDb(dbPath)
         const row = db.query(`SELECT directory FROM session_v2 WHERE id = ?`).get(sessionID) as
           | { directory: string }
@@ -476,7 +476,7 @@ function v2Runtime(binary: string): Runtime {
         db.close()
         return rawDir(row?.directory ?? "")
       }
-      const headers = () => ({ Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}` })
+      const headers = (): { Authorization: string; } => ({ Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}` })
       const session = await (
         await fetch(`${url}/api/session`, {
           method: "POST",
@@ -485,7 +485,7 @@ function v2Runtime(binary: string): Runtime {
         })
       ).json()
       return {
-        create: async () => {
+        create: async (): Promise<string> => {
           const res = await fetch(`${url}/api/session`, {
             method: "POST",
             headers: { ...headers(), "Content-Type": "application/json" },
@@ -494,7 +494,7 @@ function v2Runtime(binary: string): Runtime {
           const data = (await res.json()) as { data: { id: string } }
           return data.data.id
         },
-        run: async (sessionID, name, args) => {
+        run: async (sessionID, name, args): Promise<void> => {
           const res = await fetch(`${url}/api/session/${sessionID}/command`, {
             method: "POST",
             headers: { ...headers(), "Content-Type": "application/json" },
@@ -503,12 +503,12 @@ function v2Runtime(binary: string): Runtime {
           const body = await res.text()
           log(`CMD ${name} -> ${res.status} ${body.slice(0, 200)}`)
         },
-        apiDirectory: async (sessionID) => {
+        apiDirectory: async (sessionID): Promise<string> => {
           const res = await fetch(`${url}/api/session/${sessionID}`, { headers: headers() })
           const data = (await res.json()) as { data: { location: { directory: string } } }
           return rawDir(data.data.location.directory)
         },
-        apiPermissions: async (sessionID) => {
+        apiPermissions: async (sessionID): Promise<Rule[]> => {
           const res = await fetch(`${url}/api/session/${sessionID}`, { headers: headers() })
           const data = (await res.json()) as { data: { permissions?: unknown } }
           const raw = data.data.permissions
@@ -525,7 +525,7 @@ function v2Runtime(binary: string): Runtime {
         dbDirectory: readDir,
         dbPermissions: readCol,
         output,
-        stop: () => kill(proc),
+        stop: (): Promise<void> => kill(proc),
         ...({ seed: session } as object),
       } as Session
     },

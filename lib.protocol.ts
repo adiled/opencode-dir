@@ -41,10 +41,10 @@ export const CdProtocol: CommandProtocol = {
     { table: "project", columns: ["id", "worktree"] },
     { table: "message", columns: ["id", "session_id", "data"] },
   ],
-  driftCheck(db) {
+  driftCheck(db): DriftReport {
     return check(db, this.required);
   },
-  execute() {
+  execute(): null {
     return null;
   },
 };
@@ -58,10 +58,10 @@ export const AddDirProtocol: CommandProtocol = {
       columns: ["id", "project_id", "action", "resource"],
     },
   ],
-  driftCheck(db) {
+  driftCheck(db): DriftReport {
     return check(db, this.required);
   },
-  execute() {
+  execute(): null {
     return null;
   },
 };
@@ -106,7 +106,7 @@ export async function runWithDriftCheck(
   proto: CommandProtocol,
    toast: (msg: string) => Promise<void>,
    fn: () => unknown,
-) {
+): Promise<unknown> {
   const report = proto.driftCheck(db);
   if (!report.ok) {
     await reportError(

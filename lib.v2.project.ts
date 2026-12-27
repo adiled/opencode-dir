@@ -33,7 +33,7 @@ export function v2DirectoryProjectId(dir: string): string {
   return sha1(`directory:${canonical(dir)}`)
 }
 
-const CASE_INSENSITIVE_REMOTE_HOSTS = new Set([
+const CASE_INSENSITIVE_HOSTS = new Set([
   "github.com",
   "gitlab.com",
   "bitbucket.org",
@@ -42,10 +42,12 @@ const CASE_INSENSITIVE_REMOTE_HOSTS = new Set([
   "vs-ssh.visualstudio.com",
 ])
 
-function parseGitRemote(remote: string): { host: string; path: string } | undefined {
+export function v2NormalizeGitRemote(remote: string): string | undefined {
   const value = remote.trim()
   if (!value) return undefined
 
+  let host = ""
+  let path = ""
   let parsed: URL | undefined
   try {
     parsed = new URL(value)
@@ -53,31 +55,24 @@ function parseGitRemote(remote: string): { host: string; path: string } | undefi
 
   if (parsed) {
     if (parsed.protocol === "file:") return undefined
-    return { host: parsed.hostname, path: parsed.pathname }
+    host = parsed.hostname
+    path = parsed.pathname
+  } else {
+    const match = /^([^@/:]+@)?([^/:]+):(.+)$/.exec(value)
+    if (!match) return undefined
+    host = match[2]!
+    path = match[3]!
   }
 
-  const match = /^([^@/:]+@)?([^/:]+):(.+)$/.exec(value)
-  if (!match) return undefined
-  return { host: match[2]!, path: match[3]! }
-}
-
-function normalizeGitRemotePath(path: string, caseInsensitiveHost: boolean): string {
-  const stripGitSuffix = caseInsensitiveHost ? /\.git\/?$/i : /\.git\/?$/
-  return path.replace(/^\/+/, "").replace(stripGitSuffix, "").replace(/\/+$/, "")
-}
-
-export function v2NormalizeGitRemote(remote: string): string | undefined {
-  const parsedRemote = parseGitRemote(remote)
-  if (!parsedRemote) return undefined
-
-  const lowerHost = parsedRemote.host.toLowerCase()
-  const caseInsensitive = CASE_INSENSITIVE_REMOTE_HOSTS.has(lowerHost)
-  const normalizedPath = normalizeGitRemotePath(parsedRemote.path, caseInsensitive)
+  const lowerHost = host.toLowerCase()
+  const caseInsensitive = CASE_INSENSITIVE_HOSTS.has(lowerHost)
+  const stripGit = caseInsensitive ? /\.git\/?$/i : /\.git\/?$/
+  const normalizedPath = path.replace(/^\/+/, "").replace(stripGit, "").replace(/\/+$/, "")
   if (!lowerHost || !normalizedPath) return undefined
   return `${lowerHost}/${caseInsensitive ? normalizedPath.toLowerCase() : normalizedPath}`
 }
 
-function containsControlCharacters(value: string): boolean {
+function hasControlCharacters(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i)
     if (code <= 0x1f || code === 0x7f) return true
@@ -85,10 +80,10 @@ function containsControlCharacters(value: string): boolean {
   return false
 }
 
-function readCachedProjectId(directory: string): string | undefined {
+function readCache(directory: string): string | undefined {
   try {
     const value = readFileSync(join(directory, "opencode"), "utf-8").trim()
-    if (value && !containsControlCharacters(value)) return value
+    if (value && !hasControlCharacters(value)) return value
   } catch {}
   return undefined
 }
@@ -104,25 +99,6 @@ function run(cmd: string, args: string[], cwd: string, env?: NodeJS.ProcessEnv):
   } catch {
     return undefined
   }
-}
-
-function firstSortedNonEmptyLine(output: string | undefined): string | undefined {
-  return output
-    ?.split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .sort()[0]
-}
-
-function resolveGitProjectId(
-  normalizedRemote: string | undefined,
-  cachedProjectId: string | undefined,
-  rootCommit: string | undefined,
-  worktree: string,
-): string {
-  return normalizedRemote
-    ? sha1(`git-remote:${normalizedRemote}`)
-    : cachedProjectId ?? rootCommit ?? v2DirectoryProjectId(worktree)
 }
 
 function resolveGitProject(root: string): V2ProjectResolution {
@@ -141,26 +117,40 @@ function resolveGitProject(root: string): V2ProjectResolution {
     if (main) worktree = resolve(main.slice("worktree ".length).trim())
   }
 
-  const cachedProjectId = readCachedProjectId(commonDir)
+  const cached = readCache(commonDir)
   const remote = run("git", ["remote", "get-url", "origin"], top)?.trim()
   const normalizedRemote = remote ? v2NormalizeGitRemote(remote) : undefined
-  const rootCommit = firstSortedNonEmptyLine(run("git", ["rev-list", "--max-parents=0", "HEAD"], top))
-  const id = resolveGitProjectId(normalizedRemote, cachedProjectId, rootCommit, worktree)
+  const rootCommits = run("git", ["rev-list", "--max-parents=0", "HEAD"], top)
+  const rootCommit = rootCommits
+    ?.split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .sort()[0]
+
+  const id =
+    (normalizedRemote ? sha1(`git-remote:${normalizedRemote}`) : undefined) ??
+    cached ??
+    rootCommit ??
+    v2DirectoryProjectId(worktree)
 
   return { id, worktree, vcs: "git", cacheDir: commonDir }
 }
 
 function resolveHgProject(root: string, hgDir: string): V2ProjectResolution {
-  const cachedProjectId = readCachedProjectId(hgDir)
+  const cached = readCache(hgDir)
   const output = run(
     "hg",
     ["log", "-r", "roots(all())", "-T", "{node}\n"],
     root,
     { ...process.env, HGPLAIN: "1" },
   )
-  const rootNode = firstSortedNonEmptyLine(output)
+  const rootNode = output
+    ?.split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .sort()[0]
 
-  const id = cachedProjectId ?? rootNode ?? v2DirectoryProjectId(root)
+  const id = cached ?? rootNode ?? v2DirectoryProjectId(root)
   return { id, worktree: resolve(root), vcs: "hg", cacheDir: resolve(hgDir) }
 }
 
@@ -184,17 +174,18 @@ export function resolveV2Project(dir: string): V2ProjectResolution {
   }
 }
 
-const INSERT_PROJECT_OR_BACKFILL_VCS_SQL = `INSERT INTO project (id, worktree, vcs, time_created, time_updated, time_active, sandboxes)
-     VALUES (?, ?, ?, ?, ?, ?, '[]')
-     ON CONFLICT(id) DO UPDATE SET vcs = excluded.vcs
-     WHERE excluded.vcs IS NOT NULL AND (vcs IS NULL OR vcs = '')`
-
 export function ensureV2Project(db: V2ProjectDb, dir: string): V2ProjectResolution {
   const project = resolveV2Project(dir)
   const existing = db.query("SELECT id FROM project WHERE id = ?").get(project.id)
   if (existing) return project
 
   const now = Date.now()
-  db.run(INSERT_PROJECT_OR_BACKFILL_VCS_SQL, [project.id, project.worktree, project.vcs, now, now, now])
+  db.run(
+    `INSERT INTO project (id, worktree, vcs, time_created, time_updated, time_active, sandboxes)
+     VALUES (?, ?, ?, ?, ?, ?, '[]')
+     ON CONFLICT(id) DO UPDATE SET vcs = excluded.vcs
+     WHERE excluded.vcs IS NOT NULL AND (vcs IS NULL OR vcs = '')`,
+    [project.id, project.worktree, project.vcs, now, now, now],
+  )
   return project
 }

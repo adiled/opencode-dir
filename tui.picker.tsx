@@ -13,7 +13,7 @@ const TARGET_CMDS = ["cd", "mv", "add-dir"];
 
 let promptRef: TuiPromptRef | undefined;
 
-function pickLog(api: TuiPluginApi, message: string, extra?: Record<string, unknown>) {
+function pickLog(api: TuiPluginApi, message: string, extra?: Record<string, unknown>): void {
   try {
     void (api.client.app.log({
       service: "opencode-dir",
@@ -28,7 +28,7 @@ function truncate(input: string, max = 120): string {
   return input.length > max ? `${input.slice(0, max)}…` : input;
 }
 
-function capturePromptRef(api: TuiPluginApi, bind?: (r: TuiPromptRef | undefined) => void) {
+function forwardRef(api: TuiPluginApi, bind?: (r: TuiPromptRef | undefined) => void): (r: TuiPromptRef | undefined) => void {
   return (r: TuiPromptRef | undefined) => {
     if (r) promptRef = r;
     bind?.(r);
@@ -53,7 +53,7 @@ function sessionDir(api: TuiPluginApi): string {
   return process.cwd();
 }
 
-function deepestExistingDirectory(cwd: string, partial: string): string {
+function resolveStart(cwd: string, partial: string): string {
   const p = partial.trim();
   try {
     if (p === "") return cwd;
@@ -78,7 +78,7 @@ function deepestExistingDirectory(cwd: string, partial: string): string {
   }
 }
 
-function displayPathForPrompt(cwd: string, resolved: string): string {
+function displayPath(cwd: string, resolved: string): string {
   const rel = path.relative(cwd, resolved);
   if (rel === "") return ".";
   if (!rel.startsWith(".." + path.sep) && rel !== "..") return rel;
@@ -171,7 +171,7 @@ function openPicker(api: TuiPluginApi): void {
 
 function browse(api: TuiPluginApi, cmd: string, partial: string): void {
   const cwd = sessionDir(api);
-  let current = deepestExistingDirectory(cwd, partial);
+  let current = resolveStart(cwd, partial);
   pickLog(api, "browse start", {
     cmd,
     partial,
@@ -182,18 +182,6 @@ function browse(api: TuiPluginApi, cmd: string, partial: string): void {
 
   function render(): void {
     const dirs = childDirs(current);
-
-    function reassertPromptInputAfterDialogClose(input: string): void {
-      setTimeout(() => {
-        const r2 = promptRef;
-        if (r2?.current && r2.current.input !== input) {
-          try {
-            r2.set({ ...r2.current, input });
-            pickLog(api, "browse: pick re-asserted", { final: r2.current.input });
-          } catch {}
-        }
-      }, 50);
-    }
 
     function pick(rel: string): void {
       const ref = promptRef;
@@ -207,16 +195,24 @@ function browse(api: TuiPluginApi, cmd: string, partial: string): void {
       }
       api.ui.dialog.clear();
       pickLog(api, "browse: picked", { rel, written: input });
-      reassertPromptInputAfterDialogClose(input);
+      setTimeout(() => {
+        const r2 = promptRef;
+        if (r2?.current && r2.current.input !== input) {
+          try {
+            r2.set({ ...r2.current, input });
+            pickLog(api, "browse: pick re-asserted", { final: r2.current.input });
+          } catch {}
+        }
+      }, 50);
     }
 
     const options = [
       {
         title: "[use this directory]",
-        description: displayPathForPrompt(cwd, current),
+        description: displayPath(cwd, current),
         value: { kind: "pick" } as Opt,
-        onSelect: () => {
-          pick(displayPathForPrompt(cwd, current));
+        onSelect: (): void => {
+          pick(displayPath(cwd, current));
         },
       },
       ...(isRoot(current)
@@ -226,7 +222,7 @@ function browse(api: TuiPluginApi, cmd: string, partial: string): void {
               title: ".. (parent)",
               description: path.dirname(current),
               value: { kind: "up" } as Opt,
-              onSelect: () => {
+              onSelect: (): void => {
                 current = path.dirname(current);
                 render();
               },
@@ -235,7 +231,7 @@ function browse(api: TuiPluginApi, cmd: string, partial: string): void {
       ...dirs.map((name) => ({
         title: `${name}/`,
         value: { kind: "dir", name } as Opt,
-        onSelect: () => {
+        onSelect: (): void => {
           current = path.join(current, name);
           render();
         },
@@ -244,7 +240,7 @@ function browse(api: TuiPluginApi, cmd: string, partial: string): void {
 
     api.ui.dialog.replace(() => (
       <api.ui.DialogSelect
-        title={`Pick directory: ${displayPathForPrompt(cwd, current)}`}
+        title={`Pick directory: ${displayPath(cwd, current)}`}
         options={options}
         placeholder="type to filter"
       />
@@ -258,14 +254,14 @@ export function pickerView(api: TuiPluginApi): void {
   try {
     api.slots.register({
       slots: {
-        session_prompt: (_ctx, props) => {
+        session_prompt: (_ctx, props): import("/Users/adil/opencode-dir/node_modules/solid-js/types/jsx").JSX.Element => {
           return (
             <api.ui.Prompt
               sessionID={props.session_id}
               visible={props.visible}
               disabled={props.disabled}
               onSubmit={props.on_submit}
-              ref={capturePromptRef(api, props.ref)}
+              ref={forwardRef(api, props.ref)}
               right={
                 <api.ui.Slot
                   name="session_prompt_right"
@@ -275,8 +271,8 @@ export function pickerView(api: TuiPluginApi): void {
             />
           );
         },
-        home_prompt: (_ctx, props) => {
-          return <api.ui.Prompt ref={capturePromptRef(api, props.ref)} />;
+        home_prompt: (_ctx, props): import("/Users/adil/opencode-dir/node_modules/solid-js/types/jsx").JSX.Element => {
+          return <api.ui.Prompt ref={forwardRef(api, props.ref)} />;
         },
       },
     });
@@ -288,7 +284,7 @@ export function pickerView(api: TuiPluginApi): void {
           title: "Pick directory",
           category: "opencode-dir",
           hidden: true,
-          run() {
+          run(): void {
             openPicker(api);
           },
         },
@@ -302,44 +298,42 @@ export function pickerView(api: TuiPluginApi): void {
         },
       ],
     });
-    const commandPaletteRegistry = api.command;
-    if (commandPaletteRegistry) {
-      commandPaletteRegistry.register(() => [
+    const legacy = api.command;
+    if (legacy) {
+      legacy.register(() => [
         {
           title: "Pick directory",
           value: "opencode-dir.pick-dir",
           category: "opencode-dir",
           hidden: true,
-          onSelect: () => openPicker(api),
+          onSelect: (): void => openPicker(api),
         },
       ]);
     }
 
-    let lastSeenPromptInput = "";
-    let lastSpaceTriggeredInput = "";
-    const stopWatchingForSpaceTriggeredDirectoryCommand = setInterval(() => {
+    let lastSeen = "";
+    let lastFired = "";
+    const watcher = setInterval(() => {
       try {
         const r = promptRef;
         const input = r?.current?.input ?? "";
-        if (input === lastSeenPromptInput) return;
-        const previousPromptInput = lastSeenPromptInput;
-        lastSeenPromptInput = input;
+        if (input === lastSeen) return;
+        const prev = lastSeen;
+        lastSeen = input;
         if (!/^\/(cd|mv|add-dir)\b.*\s+$/.test(input)) return;
-        if (input === lastSpaceTriggeredInput) return;
+        if (input === lastFired) return;
         if (!r?.current || !r.focused) return;
-        const wasSingleTrailingSpaceTyped =
-          input.length === previousPromptInput.length + 1 && input.endsWith(" ");
-        if (!wasSingleTrailingSpaceTyped) return;
-        lastSpaceTriggeredInput = input;
+        if (input.length !== prev.length + 1 || !input.endsWith(" ")) return;
+        lastFired = input;
         openPicker(api);
       } catch {}
     }, 150);
-    api.lifecycle.onDispose(() => clearInterval(stopWatchingForSpaceTriggeredDirectoryCommand));
+    api.lifecycle.onDispose(() => clearInterval(watcher));
 
     pickLog(api, "pickerView installed", {
       triggers: "space-after-command, tab",
       commands: TARGET_CMDS,
-      paletteMirrored: Boolean(commandPaletteRegistry),
+      paletteMirrored: Boolean(legacy),
     });
   } catch (e) {
     pickLog(api, "pickerView ERROR", { error: String(e).slice(0, 200) });

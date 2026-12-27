@@ -1,6 +1,6 @@
 import { Database } from "./db.js"
 import { resolve, join, isAbsolute, relative } from "path"
-import { existsSync, realpathSync, readFileSync, writeFileSync, rmSync, statSync, type Stats } from "fs"
+import { existsSync, realpathSync, readFileSync, writeFileSync, statSync, type Stats } from "fs"
 import { execSync } from "child_process"
 import { homedir } from "os"
 import {
@@ -18,18 +18,16 @@ import {
 
 export { UserError, toError, getVersion, getOpencodeVersion, refreshOpencodeVersion, resetOpencodeVersionCache, MIN_OPENCODE_VERSION, meetsMinVersion, reportError }
 
-let pluginLoaderInitialized = false
-export function initPluginGuard() { pluginLoaderInitialized = true }
-function assertPluginLoaderInitialized() {
-  if (!pluginLoaderInitialized && typeof process !== "undefined" && !process.env.OPENCODE_DIR_TEST) {
+let _pluginInitialized = false
+export function initPluginGuard(): void { _pluginInitialized = true }
+function checkGuard(): void {
+  if (!_pluginInitialized && typeof process !== "undefined" && !process.env.OPENCODE_DIR_TEST) {
     throw new Error(
       "opencode-dir functions must be called from within the opencode plugin system. " +
       "Direct imports from test harnesses or standalone scripts are not supported.",
     )
   }
 }
-
-const OWNER_ONLY_FILE_MODE = 0o600
 
 export interface Override {
   oldDir: string
@@ -45,8 +43,8 @@ export function loadOverrides(path: string): Map<string, Override> {
   }
 }
 
-export function persistOverrides(path: string, map: Map<string, Override>) {
-  writeFileSync(path, JSON.stringify([...map.entries()]), { mode: OWNER_ONLY_FILE_MODE })
+export function persistOverrides(path: string, map: Map<string, Override>): void {
+  writeFileSync(path, JSON.stringify([...map.entries()]), { mode: 0o600 })
 }
 
 export interface UpdateResult {
@@ -56,26 +54,13 @@ export interface UpdateResult {
   error?: string
 }
 
-const OPENCODE_PLUGIN_CACHE_PATH_SEGMENTS = ["opencode", "packages", "opencode-dir@latest"] as const
-
-function invalidateArboristPluginCache() {
-  const cacheBase = resolve(
-    process.env.XDG_CACHE_HOME || resolve(homedir(), ".cache"),
-    ...OPENCODE_PLUGIN_CACHE_PATH_SEGMENTS,
-  )
-  try { rmSync(resolve(cacheBase, "node_modules"), { recursive: true, force: true }) } catch {}
-  try { rmSync(resolve(cacheBase, "package-lock.json"), { force: true }) } catch {}
-}
-
-const UPDATE_CHECK_TIMEOUT_MS = 5000
-
 export async function checkForUpdate(): Promise<UpdateResult> {
   const currentVersion = getVersion()
   if (currentVersion === "unknown") return { updated: false }
 
   try {
     const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), UPDATE_CHECK_TIMEOUT_MS)
+    const timeout = setTimeout(() => controller.abort(), 5000)
 
     const res = await fetch("https://registry.npmjs.org/opencode-dir/latest", {
       signal: controller.signal,
@@ -85,48 +70,45 @@ export async function checkForUpdate(): Promise<UpdateResult> {
     if (!res.ok) return { updated: false }
 
     const data = (await res.json()) as { version?: string }
-    const latestVersion = data.version
-    if (!latestVersion) return { updated: false }
+    const latest = data.version
+    if (!latest) return { updated: false }
 
-    const newerVersionAvailable = !meetsMinVersion(currentVersion, latestVersion)
-    if (!newerVersionAvailable) return { updated: false }
+    if (meetsMinVersion(currentVersion, latest)) return { updated: false }
 
-    invalidateArboristPluginCache()
+    const home = homedir()
+    const cacheBase = resolve(
+      process.env.XDG_CACHE_HOME || resolve(home, ".cache"),
+      "opencode", "packages", "opencode-dir@latest",
+    )
+    const { rmSync: rm } = await import("fs")
+    try { rm(resolve(cacheBase, "node_modules"), { recursive: true, force: true }) } catch {}
+    try { rm(resolve(cacheBase, "package-lock.json"), { force: true }) } catch {}
 
-    return { updated: true, from: currentVersion, to: latestVersion }
+    return { updated: true, from: currentVersion, to: latest }
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
-    const isExpectedOfflineAbort = msg.includes("abort")
-    if (!isExpectedOfflineAbort) {
+    if (!msg.includes("abort")) {
       void reportError(new Error(`Update check failed: ${msg}`))
     }
     return { updated: false, error: msg }
   }
 }
 
+export function getInitialCommit(dir: string): string | null {
+  const gitDir = join(dir, ".git")
 
-function cachePathInGitDir(gitDir: string): string {
-  return join(gitDir, "opencode")
-}
+  if (!existsSync(gitDir)) {
+    return null
+  }
 
-function writeCachedProjectId(gitDir: string, projectId: string) {
   try {
-    writeFileSync(cachePathInGitDir(gitDir), projectId)
-  } catch {}
-}
-
-function readCachedProjectId(gitDir: string): string | null {
-  try {
-    const cacheFile = cachePathInGitDir(gitDir)
+    const cacheFile = join(gitDir, "opencode")
     if (existsSync(cacheFile)) {
       const cached = readFileSync(cacheFile, "utf-8").trim()
       if (cached) return cached
     }
   } catch {}
-  return null
-}
 
-function resolveAndCacheInitialCommit(dir: string, gitDir: string): string | null {
   try {
     const output = execSync("git rev-list --max-parents=0 --all", {
       cwd: dir,
@@ -135,34 +117,16 @@ function resolveAndCacheInitialCommit(dir: string, gitDir: string): string | nul
     })
     const commits = output.split("\n").filter(Boolean).map((x) => x.trim()).sort()
     const id = commits[0] ?? null
-    if (id) writeCachedProjectId(gitDir, id)
+    if (id) {
+      try {
+        const cacheFile = join(gitDir, "opencode")
+        writeFileSync(cacheFile, id)
+      } catch {}
+    }
     return id
   } catch {
     return null
   }
-}
-
-export function getInitialCommit(dir: string): string | null {
-  const gitDir = join(dir, ".git")
-  if (!existsSync(gitDir)) return null
-  return readCachedProjectId(gitDir) ?? resolveAndCacheInitialCommit(dir, gitDir)
-}
-
-const STABLE_OPENCODE_CHANNELS = new Set(["latest", "beta", "prod"])
-
-function resolveDbOverride(dbOverride: string | undefined, dataDir: string): string | undefined {
-  if (!dbOverride) return undefined
-  if (dbOverride === ":memory:") return dbOverride
-  if (isAbsolute(dbOverride)) return dbOverride
-  return resolve(dataDir, dbOverride)
-}
-
-function databaseFileNameForChannel(channel: string): string {
-  if (STABLE_OPENCODE_CHANNELS.has(channel) || process.env.OPENCODE_DISABLE_CHANNEL_DB) {
-    return "opencode.db"
-  }
-  const safe = channel.replace(/[^a-zA-Z0-9._-]/g, "-")
-  return `opencode-${safe}.db`
 }
 
 export function getDbPath(): string {
@@ -172,8 +136,19 @@ export function getDbPath(): string {
     "opencode",
   )
 
-  return resolveDbOverride(process.env.OPENCODE_DB, dataDir)
-    ?? resolve(dataDir, databaseFileNameForChannel(process.env.OPENCODE_CHANNEL ?? "latest"))
+  const dbOverride = process.env.OPENCODE_DB
+  if (dbOverride) {
+    if (dbOverride === ":memory:") return dbOverride
+    if (isAbsolute(dbOverride)) return dbOverride
+    return resolve(dataDir, dbOverride)
+  }
+
+  const channel = process.env.OPENCODE_CHANNEL ?? "latest"
+  if (["latest", "beta", "prod"].includes(channel) || process.env.OPENCODE_DISABLE_CHANNEL_DB) {
+    return resolve(dataDir, "opencode.db")
+  }
+  const safe = channel.replace(/[^a-zA-Z0-9._-]/g, "-")
+  return resolve(dataDir, `opencode-${safe}.db`)
 }
 
 function assertValidDb(db: Database, fn: string): void {
@@ -193,9 +168,7 @@ export function hasSchema(db: Database): boolean {
   return !!row
 }
 
-
-
-export function createSchema(db: Database) {
+export function createSchema(db: Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS project (
       id TEXT PRIMARY KEY,
@@ -255,13 +228,9 @@ export function gitRoot(dir: string): string {
   }
 }
 
-function canonicalProjectWorktree(projectId: string, worktree: string): string {
-  return projectId === "global" ? "/" : gitRoot(worktree)
-}
-
-export function ensureProject(db: Database, projectId: string, worktree: string) {
+export function ensureProject(db: Database, projectId: string, worktree: string): void {
   if (db.query("SELECT id FROM project WHERE id = ?").get(projectId)) return
-  const real = canonicalProjectWorktree(projectId, worktree)
+  const real = projectId === "global" ? "/" : gitRoot(worktree)
 
   const now = Date.now()
   db.run(
@@ -285,72 +254,37 @@ function hasPathColumn(db: Database): boolean {
   } catch { return false }
 }
 
-type SessionPermissionRule = { permission: string; pattern: string; action?: string }
-
-function externalDirectoryPattern(dir: string): string {
-  return dir + "/*"
-}
-
-function hasExternalDirectoryAllowRule(rules: unknown[], pattern: string): boolean {
-  return rules.some(
-    (r) =>
-      (r as SessionPermissionRule).permission === "external_directory" &&
-      (r as SessionPermissionRule).pattern === pattern,
-  )
-}
-
-function withExternalDirectoryAllowRule(rules: unknown[], pattern: string): string {
-  if (!hasExternalDirectoryAllowRule(rules, pattern)) {
-    rules.push({ permission: "external_directory", pattern, action: "allow" })
-  }
-  return JSON.stringify(rules)
-}
-
-function computeSessionPathWithinWorktree(
-  projectWorktree: string | undefined,
-  targetDir: string,
-): string | null {
-  if (!projectWorktree) return null
-  const rel = relative(projectWorktree, targetDir).replaceAll("\\", "/")
-  if (rel === ".." || rel.startsWith("../") || isAbsolute(rel)) return null
-  return rel
-}
-
-function findSavedExternalDirectoryPermission(
-  db: Database,
-  projectId: string,
-  pattern: string,
-): { id: string } | null {
-  return db
-    .query(
-      `SELECT id FROM permission WHERE project_id = ? AND action = 'external_directory' AND resource = ?`,
-    )
-    .get(projectId, pattern) as { id: string } | null
-}
-
-function insertSavedExternalDirectoryPermission(db: Database, projectId: string, pattern: string) {
-  const id = `per_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`
-  const now = Date.now()
-  db.run(
-    `INSERT INTO permission (id, project_id, action, resource, time_created, time_updated) VALUES (?, ?, 'external_directory', ?, ?, ?)`,
-    [id, projectId, pattern, now, now],
-  )
-}
-
 export function updateSession(
   db: Database,
   sessionId: string,
   newDir: string,
   newProjectId: string,
 ): number {
-  const pattern = externalDirectoryPattern(newDir)
-  const permission = withExternalDirectoryAllowRule(getSessionPermissions(db, sessionId), pattern)
+  const existing = getSessionPermissions(db, sessionId)
+  const pattern = newDir + "/*"
+  const already = existing.some(
+    (r: { permission: string; pattern: string }) =>
+      r.permission === "external_directory" && r.pattern === pattern,
+  )
+  if (!already) {
+    existing.push({ permission: "external_directory", pattern, action: "allow" })
+  }
+  const permission = JSON.stringify(existing)
   const hasPermTable = hasPermissionTable(db)
   const hasPathCol = hasPathColumn(db)
   const projectRow = db
     .query("SELECT worktree FROM project WHERE id = ?")
     .get(newProjectId) as { worktree?: string } | null
-  const subpath = computeSessionPathWithinWorktree(projectRow?.worktree, newDir)
+  const rel = projectRow?.worktree
+    ? relative(projectRow.worktree, newDir).replaceAll("\\", "/")
+    : ""
+  const subpath =
+    !projectRow?.worktree ||
+    rel === ".." ||
+    rel.startsWith("../") ||
+    isAbsolute(rel)
+      ? null
+      : rel
   let changes = 0
   const tx = db.transaction(() => {
     changes = db.run(
@@ -361,8 +295,20 @@ export function updateSession(
         ? [newDir, newProjectId, subpath, permission, Date.now(), sessionId]
         : [newDir, newProjectId, permission, Date.now(), sessionId],
     ).changes
-    if (changes > 0 && hasPermTable && !findSavedExternalDirectoryPermission(db, newProjectId, pattern)) {
-      insertSavedExternalDirectoryPermission(db, newProjectId, pattern)
+    if (changes > 0 && hasPermTable) {
+      const row = db
+        .query(
+          `SELECT id FROM permission WHERE project_id = ? AND action = 'external_directory' AND resource = ?`,
+        )
+        .get(newProjectId, pattern) as { id: string } | null
+      if (!row) {
+        const id = `per_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`
+        const now = Date.now()
+        db.run(
+          `INSERT INTO permission (id, project_id, action, resource, time_created, time_updated) VALUES (?, ?, 'external_directory', ?, ?, ?)`,
+          [id, newProjectId, pattern, now, now],
+        )
+      }
     }
   })
   tx()
@@ -402,7 +348,6 @@ export async function waitForSettled(
   }
   return false
 }
-
 
 export function rewriteMessages(
   db: Database,
@@ -448,20 +393,15 @@ export function rewriteMessages(
   return { total: messages.length, rewritten, skipped }
 }
 
-function stripTextBeforeLastWindowsDriveRoot(value: string): string {
-  for (let i = value.length - 3; i >= 0; i--) {
-    if (/[A-Za-z]/.test(value[i]!) && value[i + 1] === ":" && (value[i + 2] === "\\" || value[i + 2] === "/")) {
-      return value.slice(i)
-    }
-  }
-  return value
-}
-
 export function resolveTargetDir(targetPath: string): string {
   const home = process.env.HOME || process.env.USERPROFILE || homedir()
-  const unquoted = targetPath.trim().replace(/^["']|["']$/g, "").replace(/["']/g, "")
-  const expandedHome = unquoted.replace(/^~/, home)
-  const cleaned = stripTextBeforeLastWindowsDriveRoot(expandedHome)
+  let cleaned = targetPath.trim().replace(/^["']|["']$/g, "").replace(/["']/g, "")
+  cleaned = cleaned.replace(/^~/, home)
+  let lastWin = -1
+  for (let i = cleaned.length - 3; i >= 0; i--) {
+    if (/[A-Za-z]/.test(cleaned[i]!) && cleaned[i + 1] === ":" && (cleaned[i + 2] === "\\" || cleaned[i + 2] === "/")) { lastWin = i; break }
+  }
+  if (lastWin > 0) cleaned = cleaned.slice(lastWin)
   const isWinAbs = /^[A-Za-z]:[\\/]/.test(cleaned)
   const dir = isWinAbs ? cleaned.replace(/\//g, "\\") : resolve(cleaned)
 
@@ -525,7 +465,7 @@ export function getSessionPermissions(db: Database, sessionId: string): unknown[
 }
 
 export function removeDirPermission(db: Database, sessionId: string, dir: string): number {
-  const pattern = externalDirectoryPattern(dir)
+  const pattern = dir + "/*"
   const info = getSessionInfo(db, sessionId)
   const hasPermTable = hasPermissionTable(db)
   let legacyRemoved = 0
@@ -533,9 +473,7 @@ export function removeDirPermission(db: Database, sessionId: string, dir: string
   const tx = db.transaction(() => {
     const existing = getSessionPermissions(db, sessionId)
     const filtered = existing.filter(
-      (r) =>
-        !((r as SessionPermissionRule).permission === "external_directory" &&
-          (r as SessionPermissionRule).pattern === pattern),
+      (r: { permission: string; pattern: string }) => !(r.permission === "external_directory" && r.pattern === pattern),
     )
     legacyRemoved = existing.length - filtered.length
     if (legacyRemoved > 0) {
@@ -558,62 +496,50 @@ export function removeDirPermission(db: Database, sessionId: string, dir: string
   return totalRemoved > 0 ? totalRemoved : 0
 }
 
-function isWithinSessionProject(
-  sessionDirectory: string,
-  projectWorktree: string | undefined,
-  dir: string,
-): boolean {
-  return dir === sessionDirectory || dir === projectWorktree
-}
-
-function repairMirroredExternalDirectoryPermission(
-  db: Database,
-  sessionId: string,
-  projectId: string,
-  pattern: string,
-  existing: unknown[],
-  hasLegacyRule: boolean,
-  hasSavedRule: boolean,
-  hasPermTable: boolean,
-) {
-  const tx = db.transaction(() => {
-    if (!hasLegacyRule) {
-      existing.push({ permission: "external_directory", pattern, action: "allow" })
-      db.run(`UPDATE session SET permission = ?, time_updated = ? WHERE id = ?`, [
-        JSON.stringify(existing),
-        Date.now(),
-        sessionId,
-      ])
-    }
-    if (!hasSavedRule && hasPermTable) {
-      insertSavedExternalDirectoryPermission(db, projectId, pattern)
-    }
-  })
-  tx()
-}
-
 export function appendDirPermission(db: Database, sessionId: string, dir: string): number {
-  const pattern = externalDirectoryPattern(dir)
+  const pattern = dir + "/*"
   const info = getSessionInfo(db, sessionId)
   if (!info) return 0
   const own = db
     .query("SELECT worktree FROM project WHERE id = ?")
     .get(info.projectId) as { worktree?: string } | null
-  if (isWithinSessionProject(info.directory, own?.worktree, dir)) return -1
+  if (dir === info.directory || dir === own?.worktree) return -1
   const hasPermTable = hasPermissionTable(db)
   const existing = getSessionPermissions(db, sessionId)
-  const alreadyLegacy = hasExternalDirectoryAllowRule(existing, pattern)
+
+const alreadyLegacy = existing.some(
+      (r: { permission: string; pattern: string }) => r.permission === "external_directory" && r.pattern === pattern,
+    )
   let alreadySaved = false
   if (hasPermTable) {
     try {
-      alreadySaved = !!findSavedExternalDirectoryPermission(db, info.projectId, pattern)
+      const row = db
+        .query(`SELECT id FROM permission WHERE project_id = ? AND action = 'external_directory' AND resource = ?`)
+        .get(info.projectId, pattern) as { id: string } | null
+      alreadySaved = !!row
     } catch {}
   }
   if (alreadyLegacy && alreadySaved) return -1
   if (alreadyLegacy || alreadySaved) {
-    repairMirroredExternalDirectoryPermission(
-      db, sessionId, info.projectId, pattern, existing, alreadyLegacy, alreadySaved, hasPermTable,
-    )
+    const tx = db.transaction(() => {
+      if (!alreadyLegacy) {
+        existing.push({ permission: "external_directory", pattern, action: "allow" })
+        db.run(`UPDATE session SET permission = ?, time_updated = ? WHERE id = ?`, [
+          JSON.stringify(existing),
+          Date.now(),
+          sessionId,
+        ])
+      }
+      if (!alreadySaved && hasPermTable) {
+        const id = `per_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`
+        const now = Date.now()
+        db.run(
+          `INSERT INTO permission (id, project_id, action, resource, time_created, time_updated) VALUES (?, ?, 'external_directory', ?, ?, ?)`,
+          [id, info.projectId, pattern, now, now],
+        )
+      }
+    })
+    tx()
     return -1
   }
 
@@ -626,7 +552,12 @@ export function appendDirPermission(db: Database, sessionId: string, dir: string
       sessionId,
     ]).changes
     if (changes > 0 && hasPermTable) {
-      insertSavedExternalDirectoryPermission(db, info.projectId, pattern)
+      const id = `per_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`
+      const now = Date.now()
+      db.run(
+        `INSERT INTO permission (id, project_id, action, resource, time_created, time_updated) VALUES (?, ?, 'external_directory', ?, ?, ?)`,
+        [id, info.projectId, pattern, now, now],
+      )
     }
   })
   tx()
@@ -640,33 +571,13 @@ export interface ExecResult {
   newDir?: string
 }
 
-function buildMoveResultLines(
-  db: Database,
-  sessionId: string,
-  currentDir: string,
-  newDir: string,
-  projectId: string,
-  rewriteMessageHistory: boolean,
-): string[] {
-  if (!rewriteMessageHistory) {
-    return [`Session directory changed: ${currentDir} -> ${newDir}`, `Project: ${projectId}`]
-  }
-  const { total, rewritten, skipped } = rewriteMessages(db, sessionId, currentDir, newDir)
-  const skippedNote = skipped > 0 ? `, ${skipped} skipped (in-flight turn)` : ""
-  return [
-    `Session moved: ${currentDir} -> ${newDir}`,
-    `Project: ${projectId}`,
-    `Messages: ${rewritten}/${total} rewritten${skippedNote}`,
-  ]
-}
-
 export function execMove(
   sessionId: string,
   targetPath: string,
   rewrite: boolean,
   db?: Database,
 ): ExecResult {
-  assertPluginLoaderInitialized()
+  checkGuard()
   const owned = !db
   try {
     const { dir, projectId } = resolveTarget(targetPath)
@@ -710,9 +621,23 @@ export function execMove(
       return { result: msg, status: "error" }
     }
 
-    writeCachedProjectId(join(dir, ".git"), projectId)
+    try {
+      const cacheFile = join(dir, ".git", "opencode")
+      writeFileSync(cacheFile, projectId)
+    } catch {}
 
-    const lines = buildMoveResultLines(db, sessionId, currentDir, dir, projectId, rewrite)
+    const lines = rewrite
+      ? (() => {
+          const { total, rewritten, skipped } = rewriteMessages(db!, sessionId, currentDir, dir)
+          const skippedNote = skipped > 0 ? `, ${skipped} skipped (in-flight turn)` : ""
+          return [
+            `Session moved: ${currentDir} -> ${dir}`,
+            `Project: ${projectId}`,
+            `Messages: ${rewritten}/${total} rewritten${skippedNote}`,
+          ]
+        })()
+      : [`Session directory changed: ${currentDir} -> ${dir}`, `Project: ${projectId}`]
+
     lines.push("", `Tools will now operate in ${dir} for this session.`)
 
     return { oldDir: currentDir, newDir: dir, result: lines.join("\n") }
@@ -733,7 +658,7 @@ export function execRemoveDir(
   targetPath: string,
   db?: Database,
 ): ExecResult {
-  assertPluginLoaderInitialized()
+  checkGuard()
   let dir: string
   try {
     dir = resolveTarget(targetPath).dir
@@ -793,7 +718,7 @@ export function execAddDir(
   targetPath: string,
   db?: Database,
 ): ExecResult {
-  assertPluginLoaderInitialized()
+  checkGuard()
   let dir: string
   try {
     dir = resolveTarget(targetPath).dir

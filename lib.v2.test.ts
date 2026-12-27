@@ -20,7 +20,7 @@ import {
 } from "./lib.v2"
 import { resolveV2Project, v2DirectoryProjectId, v2NormalizeGitRemote } from "./lib.v2.project"
 
-function mockCtx(overrides: Partial<Record<string, unknown>> = {}) {
+function mockCtx(overrides: Partial<Record<string, unknown>> = {}): V2Context & { calls: Record<string, unknown[]>; setInfo: (n: { id: string; location: { directory: string; }; permissions?: V2Rule[]; }) => void; registered: unknown[]; } & Partial<Record<string, unknown>> {
   const calls: Record<string, unknown[]> = { move: [], update: [], synthetic: [], dispose: [] }
   let info: { id: string; location: { directory: string }; permissions?: V2Rule[] } = {
     id: "ses_1",
@@ -31,23 +31,23 @@ function mockCtx(overrides: Partial<Record<string, unknown>> = {}) {
     options: {},
     app: { name: "opencode", version: "2.0.20", channel: "latest" },
     command: {
-      transform: async (cb: (e: { add: (d: unknown) => void }) => void) => {
+      transform: async (cb: (e: { add: (d: unknown) => void }) => void): Promise<{ dispose: () => Promise<undefined>; }> => {
         const added: unknown[] = []
-        cb({ add: (d) => added.push(d) })
-        return { dispose: async () => void calls.dispose.push("command") }
+        cb({ add: (d): number => added.push(d) })
+        return { dispose: async (): Promise<undefined> => void calls.dispose.push("command") }
       },
     },
     session: {
-      get: async () => info,
-      move: async (input: unknown) => void calls.move.push(input),
-      update: async (input: unknown) => void calls.update.push(input),
-      synthetic: async (input: unknown) => void calls.synthetic.push(input),
+      get: async (): Promise<{ id: string; location: { directory: string; }; permissions?: V2Rule[]; }> => info,
+      move: async (input: unknown): Promise<undefined> => void calls.move.push(input),
+      update: async (input: unknown): Promise<undefined> => void calls.update.push(input),
+      synthetic: async (input: unknown): Promise<undefined> => void calls.synthetic.push(input),
     },
-    tool: { hook: async () => ({ dispose: async () => void calls.dispose.push("tool") }) },
-    shell: { hook: async () => ({ dispose: async () => void calls.dispose.push("shell") }) },
-    storage: { get: async () => undefined, set: async () => {} },
+    tool: { hook: async (): Promise<{ dispose: () => Promise<undefined>; }> => ({ dispose: async (): Promise<undefined> => void calls.dispose.push("tool") }) },
+    shell: { hook: async (): Promise<{ dispose: () => Promise<undefined>; }> => ({ dispose: async (): Promise<undefined> => void calls.dispose.push("shell") }) },
+    storage: { get: async (): Promise<undefined> => undefined, set: async (): Promise<void> => {} },
     calls,
-    setInfo: (next: typeof info) => {
+    setInfo: (next: typeof info): void => {
       info = next
     },
     registered: [] as unknown[],
@@ -61,7 +61,7 @@ function mockCtx(overrides: Partial<Record<string, unknown>> = {}) {
     ctx.registered.push(
       ...(() => {
         const out: unknown[] = []
-        cb({ add: (d) => out.push(d) })
+        cb({ add: (d): number => out.push(d) })
         return out
       })(),
     )
@@ -79,7 +79,7 @@ type FakeRow = {
   [key: string]: unknown
 }
 
-function fakeDb(rows: Record<string, FakeRow> = {}) {
+function fakeDb(rows: Record<string, FakeRow> = {}): { sessions: Map<string, FakeRow>; messages: { id: string; session_id: string; data: string; }[]; projects: Map<string, { id: string; worktree: string; vcs?: string | null; }>; permissions: string[]; query(sql: string): { get: (...args: unknown[]) => { id: string; worktree: string; vcs?: string | null; } | undefined; all?: undefined; } | { get: (id: unknown) => FakeRow | undefined; all?: undefined; } | { all: (sid: unknown) => { id: string; session_id: string; data: string; }[]; get?: undefined; } | { all: () => never[]; get: () => undefined; }; run(sql: string, args?: unknown[]): { changes: number; }; transaction<T>(cb: () => T): () => T; close(): void; } {
   const sessions = new Map<string, FakeRow>(Object.entries(rows))
   const messages: { id: string; session_id: string; data: string }[] = []
   const projects = new Map<string, { id: string; worktree: string; vcs?: string | null }>()
@@ -89,22 +89,22 @@ function fakeDb(rows: Record<string, FakeRow> = {}) {
     messages,
     projects,
     permissions,
-    query(sql: string) {
+    query(sql: string): { get: (...args: unknown[]) => { id: string; worktree: string; vcs?: string | null; } | undefined; all?: undefined; } | { get: (id: unknown) => FakeRow | undefined; all?: undefined; } | { all: (sid: unknown) => { id: string; session_id: string; data: string; }[]; get?: undefined; } | { all: () => never[]; get: () => undefined; } {
       if (sql.includes("FROM project WHERE id = ?")) {
-        return { get: (...args: unknown[]) => projects.get(args[0] as string) }
+        return { get: (...args: unknown[]): { id: string; worktree: string; vcs?: string | null; } | undefined => projects.get(args[0] as string) }
       }
       if (sql.includes("FROM session_v2 WHERE id")) {
-        return { get: (id: unknown) => sessions.get(id as string) }
+        return { get: (id: unknown): FakeRow | undefined => sessions.get(id as string) }
       }
       if (sql.includes("FROM session_message WHERE session_id")) {
-        return { all: (sid: unknown) => messages.filter((m) => m.session_id === sid) }
+        return { all: (sid: unknown): { id: string; session_id: string; data: string; }[] => messages.filter((m) => m.session_id === sid) }
       }
       if (sql.includes("SELECT id FROM permission")) {
-        return { get: () => undefined }
+        return { get: (): undefined => undefined }
       }
-      return { all: () => [], get: () => undefined }
+      return { all: (): never[] => [], get: (): undefined => undefined }
     },
-    run(sql: string, args: unknown[] = []) {
+    run(sql: string, args: unknown[] = []): { changes: number; } {
       if (sql.startsWith("UPDATE session_v2")) {
         const row = sessions.get(args[5] as string)
         if (!row) return { changes: 0 }
@@ -129,10 +129,10 @@ function fakeDb(rows: Record<string, FakeRow> = {}) {
       }
       return { changes: 1 }
     },
-    transaction<T>(cb: () => T) {
+    transaction<T>(cb: () => T): () => T {
       return () => cb()
     },
-    close() {},
+    close(): void {},
   }
   return db
 }
@@ -147,14 +147,14 @@ function deps(overrides: Record<string, unknown> = {}, dbRows: Record<string, Fa
   const db = fakeDb(dbRows)
   return {
     overrides: store,
-    persisted: () => persisted,
+    persisted: (): number => persisted,
     db,
     sessions: db.sessions,
-    resolveDir: (raw: string) => ({ dir: raw.startsWith("/") ? raw : `/resolved/${raw}` }),
-    persistOverrides: () => {
+    resolveDir: (raw: string): { dir: string; } => ({ dir: raw.startsWith("/") ? raw : `/resolved/${raw}` }),
+    persistOverrides: (): void => {
       persisted++
     },
-    openDb: () => db,
+    openDb: (): { sessions: Map<string, FakeRow>; messages: { id: string; session_id: string; data: string; }[]; projects: Map<string, { id: string; worktree: string; vcs?: string | null; }>; permissions: string[]; query(sql: string): { get: (...args: unknown[]) => { id: string; worktree: string; vcs?: string | null; } | undefined; all?: undefined; } | { get: (id: unknown) => FakeRow | undefined; all?: undefined; } | { all: (sid: unknown) => { id: string; session_id: string; data: string; }[]; get?: undefined; } | { all: () => never[]; get: () => undefined; }; run(sql: string, args?: unknown[]): { changes: number; }; transaction<T>(cb: () => T): () => T; close(): void; } => db,
     ...overrides,
   }
 }
@@ -257,7 +257,7 @@ describe("v2 command execution", () => {
     d = deps({}, { ses_1: { id: "ses_1", directory: "/from", project_id: "prj_a", path: null, permission: null } })
   })
 
-  const invoke = (command: string, text: string) => ({ sessionID: "ses_1", prompt: { text }, delivery: "steer" as const })
+  const invoke = (command: string, text: string): { sessionID: string; prompt: { text: string; }; delivery: "steer"; } => ({ sessionID: "ses_1", prompt: { text }, delivery: "steer" as const })
 
   it("cd writes the new directory straight to the database", async () => {
     const out = await runV2Command(d, ctx, "cd", invoke("cd", "/target"))
@@ -385,7 +385,7 @@ describe("v2 command execution", () => {
   it("surfaces a resolver failure as a user error", async () => {
     const failing = {
       ...deps(),
-      resolveDir: () => {
+      resolveDir: (): never => {
         throw new Error("Directory does not exist: /nope")
       },
     }
@@ -458,7 +458,7 @@ describe("v2 command execution", () => {
 
   it("reports a database failure", async () => {
     const broken = deps({
-      openDb: () => {
+      openDb: (): never => {
         throw new Error("database is locked")
       },
     })

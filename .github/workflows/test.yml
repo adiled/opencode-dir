@@ -30,3 +30,6 @@ jobs:
 
       - name: no-comments
         run: npm run no-comments
+
+      - name: return-types
+        run: npm run return-types

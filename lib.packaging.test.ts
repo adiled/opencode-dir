@@ -26,7 +26,7 @@ function packTarball(): string {
   return join(scratch, out.split("\n").pop()!.trim())
 }
 
-function installTarball(tarball: string) {
+function installTarball(tarball: string): void {
   execFileSync("tar", ["xzf", tarball, "--strip-components=1"], { cwd: scratch })
   execFileSync("npm", ["install", "--no-save", "--no-package-lock"], {
     cwd: scratch,
@@ -91,7 +91,7 @@ describe("packaging (issues #22/#23) — ships, installs and LOADS", () => {
 
   it("all 5 slash commands register from the installed package", async () => {
     const mod = await import(join(scratch, "out", "index.js"))
-    const plugin = await mod.default.server({ tui: { showToast: () => ({ catch: () => {} }) } })
+    const plugin = await mod.default.server({ tui: { showToast: (): { catch: () => void; } => ({ catch: (): void => {} }) } })
     const input = { command: {} as Record<string, { description: string; template: string }> }
     await plugin.config!(input)
     expect(Object.keys(input.command).sort()).toEqual(

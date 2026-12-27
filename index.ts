@@ -35,11 +35,11 @@ const OVERRIDES_FILE = `${STATE_DIR}/opencode-dir-overrides.json`;
 
 const dirOverrides: Map<string, Override> = loadOverrides(OVERRIDES_FILE);
 
-export const OpencodeDir: Plugin = async ({ client }) => {
+export const OpencodeDir: Plugin = async ({ client }): ReturnType<Plugin> => {
   initPluginGuard();
   mkdirSync(STATE_DIR, { recursive: true });
 
-  const log: Logger = async (message, extra) => {
+  const log: Logger = async (message, extra): ReturnType<Logger> => {
     try {
       await client.app.log(logBody(message, extra));
     } catch {}
@@ -89,10 +89,11 @@ export const OpencodeDir: Plugin = async ({ client }) => {
       currentVersion: getVersion() ?? "unknown",
       url: "https://registry.npmjs.org/opencode-dir/latest",
     });
+    // Suppress toast on error - don't show update available toast on failure
   }
 
   return {
-    config: async (input) => {
+    config: async (input): Promise<void> => {
       const { commands } = await import("./lib.protocol.js");
       input.command ??= {};
       for (const [name, info] of Object.entries(commands))
@@ -102,8 +103,8 @@ export const OpencodeDir: Plugin = async ({ client }) => {
         };
     },
 
-    "command.execute.before": async (input, output) => {
-      const setParts = (text: string | null) => {
+    "command.execute.before": async (input, output): Promise<void> => {
+      const setParts = (text: string | null): void => {
         output.parts.length = 0;
         if (text !== null) {
           output.parts.push({
@@ -480,7 +481,7 @@ export const OpencodeDir: Plugin = async ({ client }) => {
       }
     },
 
-    "tool.execute.before": async (input, output) => {
+    "tool.execute.before": async (input, output): Promise<void> => {
       try {
         const override = dirOverrides.get(input.sessionID);
         if (!override) return;
@@ -501,7 +502,7 @@ export const OpencodeDir: Plugin = async ({ client }) => {
       }
     },
 
-    "shell.env": async (input, output) => {
+    "shell.env": async (input, output): Promise<void> => {
       try {
         const override = dirOverrides.get(input.sessionID ?? "");
         if (!override) return;
@@ -512,7 +513,7 @@ export const OpencodeDir: Plugin = async ({ client }) => {
       }
     },
 
-    "experimental.chat.system.transform": async (input, output) => {
+    "experimental.chat.system.transform": async (input, output): Promise<void> => {
       try {
         const override = dirOverrides.get(input.sessionID ?? "");
         if (override) {
@@ -565,7 +566,7 @@ export const OpencodeDir: Plugin = async ({ client }) => {
 
 let v2LogSinkInstalled = false;
 
-const installV2LogSink = (log: Logger) => {
+const installV2LogSink = (log: Logger): void => {
   if (v2LogSinkInstalled) return;
   v2LogSinkInstalled = true;
   void import("./lib.v2.js").then(({ setV2LogSink }) => setV2LogSink(log));
@@ -574,7 +575,7 @@ const installV2LogSink = (log: Logger) => {
 const v2Overrides = new Map<string, string>();
 for (const [sessionID, override] of dirOverrides) v2Overrides.set(sessionID, override.newDir);
 
-const V2Setup = async (ctx: unknown) => {
+const V2Setup = async (ctx: unknown): Promise<() => void> => {
   const { v2Log, v2Report, reportV2Skip } = await import("./lib.v2.js");
   const domains = ctx as Record<string, Record<string, unknown> | undefined>;
   const required = ["command.transform", "session.get", "session.update", "shell.hook", "tool.hook"] as const;
@@ -612,11 +613,11 @@ const V2Setup = async (ctx: unknown) => {
     }
   }
   const instance = await setupV2(ctx as Parameters<typeof setupV2>[0], {
-    resolveDir: (raw: string) => ({ dir: resolveTargetDir(raw) }),
+    resolveDir: (raw: string): { dir: string; } => ({ dir: resolveTargetDir(raw) }),
     overrides: v2Overrides,
     openDb: openV2Db,
     toast: emitToast,
-    persistOverrides: () => {
+    persistOverrides: (): void => {
       for (const [sessionID, dir] of v2Overrides) dirOverrides.set(sessionID, { oldDir: dir, newDir: dir });
       persistOverrides(OVERRIDES_FILE, dirOverrides);
     },

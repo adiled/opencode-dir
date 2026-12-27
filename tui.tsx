@@ -11,7 +11,7 @@ import * as path from "node:path";
 import * as fs from "node:fs";
 import { pickerView } from "./tui.picker.js";
 
-function abbreviateHome(input: string, home: string) {
+function abbreviateHome(input: string, home: string): string {
   if (!home) return input;
   const relative = path.relative(home, input);
   if (relative === "") return "~";
@@ -24,8 +24,8 @@ function abbreviateHome(input: string, home: string) {
   return "~" + path.sep + relative;
 }
 
-export function View(props: { api: TuiPluginApi; sessionID: string }) {
-  const theme = () => props.api.theme.current;
+export function View(props: { api: TuiPluginApi; sessionID: string }): import("/Users/adil/opencode-dir/node_modules/solid-js/types/jsx").JSX.Element {
+  const theme = (): import("/Users/adil/opencode-dir/node_modules/@opencode-ai/plugin/dist/tui").TuiThemeCurrent => props.api.theme.current;
   const home = (process.env.HOME || "") as string;
   const pathInfo = createMemo(() => {
     const s = props.api.state.session.get(props.sessionID) as unknown as Record<string, unknown>;
@@ -106,7 +106,7 @@ export function View(props: { api: TuiPluginApi; sessionID: string }) {
   );
 }
 
-export const tui: TuiPlugin = async (api) => {
+export const tui: TuiPlugin = async (api): ReturnType<TuiPlugin> => {
   try {
     const home = (process.env.HOME || "") as string;
     const base = (process.env.XDG_DATA_HOME ||
@@ -189,7 +189,7 @@ export const tui: TuiPlugin = async (api) => {
       bindings: [
         { command: "opencode-dir.vault.pass", keys: "ctrl+shift+v" },
       ],
-      handler: async (cmd: string) => {
+      handler: async (cmd: string): Promise<boolean> => {
         if (cmd !== "opencode-dir.vault.pass") return false;
         const cur = (api.route.current as unknown as { params?: { sessionID?: string } })?.params?.sessionID as
           string | undefined;
@@ -235,7 +235,7 @@ export const tui: TuiPlugin = async (api) => {
     id: "opencode-dir-footer",
     order: 50,
     slots: {
-      sidebar_footer(_ctx, props) {
+      sidebar_footer(_ctx, props): unknown {
         try {
           return <View api={api} sessionID={props.session_id} />;
         } catch (e) {
@@ -252,11 +252,11 @@ export const tui: TuiPlugin = async (api) => {
   });
 };
 
-export function DirectoryView(props: { context: Record<string, never>; sessionID: string }) {
+export function DirectoryView(props: { context: Record<string, never>; sessionID: string }): import("/Users/adil/opencode-dir/node_modules/solid-js/types/jsx").JSX.Element {
   const context = props.context;
   const home = (process.env.HOME || "") as string;
   const session = createMemo(() => context.data.session.get(props.sessionID));
-  const locationDefault = () => context.data.location.default();
+  const locationDefault = (): unknown => context.data.location.default();
   const pathInfo = createMemo(() => {
     const info = session();
     const dir =
@@ -305,8 +305,8 @@ export function DirectoryView(props: { context: Record<string, never>; sessionID
   });
   const vaults = createMemo(() => grants().filter((d) => d.includes("vault-")));
   const extras = createMemo(() => grants().filter((d) => !d.includes("vault-")));
-  const muted = () => context.theme.text.muted;
-  const base = () => context.theme.text.base;
+  const muted = (): unknown => context.theme.text.muted;
+  const base = (): unknown => context.theme.text.base;
   return (
     <box gap={1}>
       <text fg={muted()} visible={vaults().length > 0}>
@@ -323,7 +323,7 @@ export function DirectoryView(props: { context: Record<string, never>; sessionID
   );
 }
 
-const V2Setup = async (context: Record<string, never>) => {
+const V2Setup = async (context: Record<string, never>): Promise<() => void> => {
   const disposers: Array<() => void> = [];
   try {
     disposers.push(
@@ -333,7 +333,7 @@ const V2Setup = async (context: Record<string, never>) => {
         }
       ).ui.slot({
         append: "sidebar.footer",
-        render: (props: Record<string, never>) => (
+        render: (props: Record<string, never>): import("/Users/adil/opencode-dir/node_modules/solid-js/types/jsx").JSX.Element => (
           <DirectoryView context={context} sessionID={props.sessionID} />
         ),
       }),

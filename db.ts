@@ -37,19 +37,19 @@ export class Database {
     try { this.db.exec("PRAGMA busy_timeout = 5000") } catch {}
     try { this.db.exec("PRAGMA synchronous = NORMAL") } catch {}
   }
-  exec(sql: string) {
+  exec(sql: string): void {
     this.db.exec(sql)
   }
   prepare(sql: string): SQLiteStatement {
     return this.db.prepare(sql)
   }
-  query(sql: string) {
+  query(sql: string): SQLiteStatement {
     return this.prepare(sql)
   }
-  run(sql: string, params: unknown[] = []) {
+  run(sql: string, params: unknown[] = []): { changes: number; } {
     return this.db.prepare(sql).run(...params)
   }
-  transaction(fn: () => void) {
+  transaction(fn: () => void): () => void {
     return () => {
       this.db.exec("BEGIN IMMEDIATE")
       try {
@@ -61,10 +61,10 @@ export class Database {
       }
     }
   }
-  transactionImmediate(fn: () => void) {
+  transactionImmediate(fn: () => void): () => void {
     return this.transaction(fn)
   }
-  close() {
+  close(): void {
     this.db.close()
   }
 }

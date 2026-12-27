@@ -33,11 +33,7 @@ import {
   waitForSettled,
 } from "./lib"
 
-function enablePluginSystemForTestFile(): void {
-  initPluginGuard()
-}
-
-enablePluginSystemForTestFile()
+initPluginGuard()
 
 function createTestDb(): Database {
   const db = new Database(":memory:")
@@ -64,7 +60,7 @@ function createGitRepo(): string {
   return dir
 }
 
-function stubSession(db: Database, id: string, projectId: string, directory: string) {
+function stubSession(db: Database, id: string, projectId: string, directory: string): void {
   ensureProject(db, projectId, directory)
   const now = Date.now()
   db.run(
@@ -74,7 +70,7 @@ function stubSession(db: Database, id: string, projectId: string, directory: str
   )
 }
 
-function stubMessage(db: Database, id: string, sessionId: string, data: Record<string, unknown>) {
+function stubMessage(db: Database, id: string, sessionId: string, data: Record<string, unknown>): void {
   const now = Date.now()
   db.run(
     `INSERT INTO message (id, session_id, time_created, time_updated, data)
@@ -366,28 +362,23 @@ describe("updateSession", () => {
     ensureProject(db, "proj_new", "/repo")
     updateSession(db, "ses_1", "/repo/src/app", "proj_new")
 
-    const countSessionsVisibleToOpencodeSessionList = (cwd: string): number => {
-      const sessionPath = relative("/repo", cwd)
-      if (!sessionPath) {
+    const listedWhenOpenedAt = (cwd: string): number => {
+      const inputPath = relative("/repo", cwd)
+      if (!inputPath) {
         return (db.query("SELECT count(*) as c FROM session WHERE project_id = ?").get("proj_new") as { c: number }).c
       }
       const row = db
         .query(
           "SELECT count(*) as c FROM session WHERE project_id = ? AND (path = ? OR path LIKE ? OR (path IS NULL AND directory = ?))",
         )
-        .get("proj_new", sessionPath, `${sessionPath}/%`, cwd) as { c: number }
+        .get("proj_new", inputPath, `${inputPath}/%`, cwd) as { c: number }
       return row.c
     }
 
-    const exactLocation = "/repo/src/app"
-    const ancestorBucket = "/repo/src"
-    const worktreeRoot = "/repo"
-    const oldDirectory = "/old"
-
-    expect(countSessionsVisibleToOpencodeSessionList(exactLocation)).toBe(1)
-    expect(countSessionsVisibleToOpencodeSessionList(ancestorBucket)).toBe(1)
-    expect(countSessionsVisibleToOpencodeSessionList(worktreeRoot)).toBe(1)
-    expect(countSessionsVisibleToOpencodeSessionList(oldDirectory)).toBe(0)
+    expect(listedWhenOpenedAt("/repo/src/app")).toBe(1)
+    expect(listedWhenOpenedAt("/repo/src")).toBe(1)
+    expect(listedWhenOpenedAt("/repo")).toBe(1)
+    expect(listedWhenOpenedAt("/old")).toBe(0)
     db.close()
   })
 })
@@ -467,10 +458,10 @@ describe("rewriteMessages", () => {
     expect(result.rewritten).toBe(1)
     expect(result.skipped).toBe(1)
 
-    const streamingMessage = db.query("SELECT data FROM message WHERE id = ?").get("msg_1") as Record<string, unknown>
-    expect(JSON.parse(streamingMessage.data).path.cwd).toBe("/old")
-    const completedMessage = db.query("SELECT data FROM message WHERE id = ?").get("msg_2") as Record<string, unknown>
-    expect(JSON.parse(completedMessage.data).path.cwd).toBe("/new")
+    const msg1 = db.query("SELECT data FROM message WHERE id = ?").get("msg_1") as Record<string, unknown>
+    expect(JSON.parse(msg1.data).path.cwd).toBe("/old")
+    const msg2 = db.query("SELECT data FROM message WHERE id = ?").get("msg_2") as Record<string, unknown>
+    expect(JSON.parse(msg2.data).path.cwd).toBe("/new")
     db.close()
   })
 })
@@ -527,7 +518,9 @@ describe("waitForSettled", () => {
     stubMessage(db, "msg_1", "ses_1", { role: "user", content: "hi" })
     stubMessage(db, "msg_2", "ses_1", { role: "assistant", time: { created: 1 } })
 
-    const finalizeLiveAssistantTurnsAsAbortHandler = () => {
+    let cancelled = 0
+    const settled = await waitForSettled(db, "ses_1", async () => {
+      cancelled++
       const rows = db.query("SELECT id, data FROM message WHERE session_id = ?").all("ses_1") as {
         id: string
         data: string
@@ -539,12 +532,6 @@ describe("waitForSettled", () => {
           db.run("UPDATE message SET data = ? WHERE id = ?", [JSON.stringify(data), row.id])
         }
       }
-    }
-
-    let cancelled = 0
-    const settled = await waitForSettled(db, "ses_1", async () => {
-      cancelled++
-      finalizeLiveAssistantTurnsAsAbortHandler()
     })
     expect(settled).toBe(true)
     expect(cancelled).toBe(1)
@@ -589,8 +576,8 @@ describe("execMove", () => {
     const session = getSessionInfo(db, "ses_1")!
     expect(session.directory).toBe(repo)
     expect(session.projectId).toBe(projectId)
-    const unchangedMessage = db.query("SELECT data FROM message WHERE id = ?").get("msg_1") as Record<string, unknown>
-    expect(JSON.parse(unchangedMessage.data).path.cwd).toBe("/old")
+    const msg = db.query("SELECT data FROM message WHERE id = ?").get("msg_1") as Record<string, unknown>
+    expect(JSON.parse(msg.data).path.cwd).toBe("/old")
   })
 
   it("mv: updates session AND rewrites messages", () => {
@@ -687,15 +674,13 @@ describe("execMove", () => {
 describe("getDbPath", () => {
   const origEnv = { ...process.env }
 
-  const restoreOriginalEnvironment = () => {
+  afterEach(() => {
     delete process.env.OPENCODE_DB
     delete process.env.OPENCODE_CHANNEL
     delete process.env.OPENCODE_DISABLE_CHANNEL_DB
     process.env.XDG_DATA_HOME = origEnv.XDG_DATA_HOME
     process.env.HOME = origEnv.HOME
-  }
-
-  afterEach(restoreOriginalEnvironment)
+  })
 
   it("returns opencode.db for latest channel", () => {
     delete process.env.OPENCODE_DB
